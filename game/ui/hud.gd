@@ -125,6 +125,7 @@ func _show_mic() -> void:
 
 
 func _exit_tree() -> void:
+	Sound.silence()
 	if voice:
 		voice.detach()
 

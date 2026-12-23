@@ -160,6 +160,11 @@ func talking(seat: int, on: bool) -> void:
 	set_process(true)
 
 
+func silence() -> void:
+	_talkers.clear()
+	set_process(true)
+
+
 func _notification(what: int) -> void:
 	match what:
 		NOTIFICATION_APPLICATION_PAUSED:
