@@ -37,6 +37,7 @@ To work on the project, run `tools/setup.sh`, build the library with `.tools/ven
 | `tools/test_core.sh` | Rules, search and the network format, with sanitizers |
 | `tools/test_voice.sh` | Voice codec, echo guard and hostile packets |
 | `tools/check_game.sh` | Plays and resumes all seven games without a window |
+| `tools/check_parts.sh` | Sound files and playback, voice chat, and saving when storage is full |
 | `cd server && npm test` | Online play against a local server |
 
 The `Checks` workflow runs all of them on every pull request.
