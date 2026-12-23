@@ -10,6 +10,8 @@ signal hand_finished
 signal selection_changed
 
 const ME := 0
+const BLANK := 1000
+const BACKLOG := 30
 
 var world: World
 var engine: CardEngine
@@ -19,14 +21,17 @@ var options := {}
 var people: Array = []
 var view := {}
 var human := false
-var paused := false
+var paused := false:
+	set(value):
+		paused = value and net == null
+var net: Node
+var witnessed := true
 var autoplay := false
 var speed := 1.0
 var level := 2
 var selected: Array[int] = []
 var cards := {}
 var dice: Array[Dice3D] = []
-var sort_by_rank := false
 var peeking := false
 var mismatches := 0
 var hint_card := []
@@ -48,10 +53,23 @@ var _drag_order := -1
 var _rng := RandomNumberGenerator.new()
 var _dice_spots: Array = []
 var _hinting := false
+var _following := false
+var _rush := false
+var _outbox: Array = []
+var _kept := {}
+var _dealing := false
+var _hurry := false
+var _packs: Array = []
+var _deck: Array[Card3D] = []
+var _kitty := 0
+var _central := false
+var _clock := 0.0
+var _lapsing := false
 
 
-func begin(w: World, game: String, players: int, opts: Dictionary, saved = null) -> void:
+func begin(w: World, game: String, players: int, opts: Dictionary, saved = null, room: Node = null) -> void:
 	world = w
+	net = room
 	kind = game
 	seats = players
 	options = opts
@@ -61,7 +79,10 @@ func begin(w: World, game: String, players: int, opts: Dictionary, saved = null)
 	world.deck_material = world.bird_material if kind == "blackbird" else world.card_material
 	_rng.randomize()
 	people = [{"name": tr("You"), "bold": 0.0}]
-	if saved:
+	if net:
+		for s in range(1, seats):
+			people.append({"name": net.seat_name(s)})
+	elif saved:
 		people = saved.people
 		seats = int(saved.engine.players)
 		options = saved.engine.options
@@ -70,7 +91,10 @@ func begin(w: World, game: String, players: int, opts: Dictionary, saved = null)
 		pool.shuffle()
 		for i in seats - 1:
 			people.append({"name": pool[i][0], "bold": pool[i][1]})
-	if saved and engine.load_state(saved.engine):
+	if net:
+		engine.setup(kind, seats, options)
+		net.fed.connect(_run)
+	elif saved and engine.load_state(saved.engine):
 		_teach()
 		_adopt()
 		place(0.0)
@@ -91,7 +115,7 @@ func _teach() -> void:
 
 
 func remember() -> void:
-	if autoplay:
+	if autoplay or net:
 		return
 	for s in seats:
 		Config.store_profile(kind, "you" if s == ME else people[s].name, engine.get_profile(s))
@@ -99,12 +123,17 @@ func remember() -> void:
 
 
 func store() -> void:
-	if autoplay:
+	if autoplay or net:
 		return
 	if view.get("match_over", false):
 		Config.save_match(null)
 	else:
 		Config.save_match({"engine": engine.save_state(), "people": people})
+
+
+func meet() -> void:
+	for s in range(1, seats):
+		people[s].name = net.seat_name(s)
 
 
 func close() -> void:
@@ -123,16 +152,24 @@ func _on_config(section: String) -> void:
 	if section == "play":
 		level = int(Config.get_value("play", "level"))
 		speed = [0.65, 1.0, 1.7][int(Config.get_value("play", "speed"))]
+		_clock = float(Config.get_value("play", "clock"))
 	elif section == "table":
 		for id in cards:
 			cards[id].set_back(int(Config.get_value("table", "back")))
 		for c in _stock_nodes:
 			c.set_back(int(Config.get_value("table", "back")))
+	elif section == "hands" and not _hands.is_empty() and not _dealing and not _dragging:
+		_hands[ME] = order_hand(_hands[ME])
+		place(0.3)
 
 
 func set_area(ui: Rect2) -> void:
+	var moved := ui != _ui
 	_ui = ui
-	if not _hands.is_empty() or not dice.is_empty():
+	if _dealing:
+		if moved:
+			_regroup()
+	elif not _hands.is_empty() or not dice.is_empty():
 		place(0.0)
 
 
@@ -144,39 +181,75 @@ func is_melding() -> bool:
 	return kind == "rummy" or kind == "shanghai"
 
 
+func held(seat: int) -> int:
+	return _packs[seat].size() if _dealing and seat < _packs.size() else hand(seat).size()
+
+
 func hand(seat: int) -> Array:
 	return _hands[seat] if seat < _hands.size() else []
 
 
+func _tempo() -> float:
+	var rate := speed
+	if net:
+		rate *= 1.0 + 0.15 * maxi(0, net.feed.size() - 4)
+	return rate * 3.5 if _hurry else rate
+
+
 func _wait(seconds: float) -> void:
-	var left := seconds / speed
-	while left > 0.0 and _alive:
+	var left := seconds
+	while left > 0.0 and _alive and not _rush:
 		await get_tree().process_frame
 		if not paused:
-			left -= get_process_delta_time()
+			left -= get_process_delta_time() * _tempo()
+
+
+func _each(count: int, pace: float, act: Callable) -> void:
+	var clock := 0.0
+	var k := 0
+	while k < count and _alive:
+		while k < count and (k * pace <= clock or _rush):
+			act.call(k)
+			k += 1
+		if k < count:
+			await get_tree().process_frame
+			if not paused:
+				clock += minf(get_process_delta_time(), 0.05) * _tempo()
+
+
+func _show(events: Array) -> void:
+	view = engine.view()
+	await _animate(events)
+	if not _alive:
+		return
+	_adopt(true)
+	state_changed.emit()
+
+
+func _settle() -> bool:
+	if engine.hand_over():
+		remember()
+		store()
+		hand_finished.emit()
+		return true
+	if engine.turn() != ME or autoplay:
+		return false
+	human = true
+	_clock = float(Config.get_value("play", "clock"))
+	selected.clear()
+	_refresh_legal()
+	store()
+	human_turn.emit()
+	return true
 
 
 func _run() -> void:
+	if net:
+		_follow()
+		return
 	while _alive:
-		view = engine.view()
-		await _animate(engine.take_events())
-		if not _alive:
-			return
-		view = engine.view()
-		_adopt(true)
-		state_changed.emit()
-		if engine.hand_over():
-			remember()
-			store()
-			hand_finished.emit()
-			return
-		var seat := engine.turn()
-		if seat == ME and not autoplay:
-			human = true
-			selected.clear()
-			_refresh_legal()
-			store()
-			human_turn.emit()
+		await _show(engine.take_events())
+		if not _alive or _settle():
 			return
 		var began := Time.get_ticks_msec()
 		engine.think(level)
@@ -194,31 +267,127 @@ func _run() -> void:
 			return
 
 
-func submit(move: Dictionary) -> bool:
-	if not human or not engine.is_legal(move):
+func _follow() -> void:
+	if _following:
+		_rush = not net.feed.is_empty() and not net.feed[0].has("events")
+		return
+	_following = true
+	while _alive and not net.feed.is_empty():
+		if human:
+			_stand_down()
+			place(0.2, hand(ME))
+		if net.feed.size() > BACKLOG:
+			net.feed = [net.feed[-1]]
+			net.feed[0].erase("events")
+		var item: Dictionary = net.feed.pop_front()
+		_rush = false
+		witnessed = item.has("events")
+		if witnessed and int(view.get("turn", -1)) > ME:
+			await _wait(0.3)
+			if not _alive:
+				return
+		_kept = {}
+		if not engine.load_seat(Marshalls.base64_to_raw(item.state), net.table.seat):
+			push_error("table state refused")
+			continue
+		if witnessed:
+			await _show(engine.read_events(item.events))
+			continue
+		_outbox.clear()
+		for s in range(1, _hands.size()):
+			_hands[s] = _hands[s].filter(func(id): return id >= BLANK)
+		_adopt()
+		place(0.25)
+		state_changed.emit()
+	_following = false
+	if _alive and not _send_next():
+		_settle()
+
+
+func caught_up() -> bool:
+	return not _following and net.feed.is_empty() and _outbox.is_empty() and not engine.hand_over()
+
+
+func _send_next() -> bool:
+	if _outbox.is_empty() or engine.hand_over() or engine.turn() != ME:
+		_outbox.clear()
 		return false
+	net.move(_outbox.pop_front())
+	return true
+
+
+func left() -> float:
+	if net:
+		return minf(net.left(), float(net.table.get("limit", 60))) if caught_up() else -1.0
+	return maxf(_clock, 0.0) if human and int(Config.get_value("play", "clock")) > 0 else -1.0
+
+
+func _process(delta: float) -> void:
+	if net or not human or paused or not _alive or int(Config.get_value("play", "clock")) <= 0:
+		return
+	_clock -= minf(delta, 0.25)
+	if _clock <= 0.0 and not _lapsing:
+		_lapse()
+
+
+func _lapse() -> void:
+	_lapsing = true
+	peeking = false
+	_stand_down()
+	place(0.2, hand(ME))
+	while _alive and engine.thinking():
+		await get_tree().process_frame
+	if _alive:
+		engine.think(level)
+	while _alive and engine.thinking():
+		await get_tree().process_frame
+	_lapsing = false
+	if not _alive:
+		return
+	var move := engine.thought()
+	if move.type == "blind_nil":
+		move = {"type": "bid", "a": 3}
+	engine.play(move)
+	_run()
+
+
+func _stand_down() -> void:
 	human = false
 	hint_card = []
 	selected.clear()
-	engine.play(move)
-	store()
+	_pressed_card = -1
+	_dragging = false
 	human_done.emit()
 	_clear_marks()
-	_run()
+
+
+func submit(move: Dictionary) -> bool:
+	if not human or not engine.is_legal(move):
+		return false
+	if net:
+		_outbox = [move] if _kept.is_empty() or move.type == "keep" else [_kept, move]
+		_send_next()
+	else:
+		engine.play(move)
+		store()
+	_stand_down()
+	if not net:
+		_run()
 	return true
 
 
 func proceed() -> void:
+	if net:
+		net.tell({"t": "next"})
+		return
 	if engine.match_over():
 		return
-	for id in cards:
-		cards[id].glide(_deck_spot(0), 0.35)
 	engine.next_hand()
 	_run()
 
 
 func hint() -> Dictionary:
-	if not human or _hinting:
+	if not human or _hinting or net:
 		return {}
 	_hinting = true
 	engine.think(3)
@@ -237,7 +406,7 @@ func _node(id: int) -> Card3D:
 	if not cards.has(id):
 		var c := Card3D.new()
 		world.add_child(c)
-		c.setup(id, Games.layer(kind, id), int(Config.get_value("table", "back")), world.deck_material)
+		c.setup(id, Games.layer(kind, id) if id < BLANK else 0, int(Config.get_value("table", "back")), world.deck_material)
 		c.deck = 0
 		c.transform = _deck_spot(0)
 		cards[id] = c
@@ -249,11 +418,20 @@ func _face_down(b: Basis) -> Basis:
 
 
 func _deck_spot(order: int) -> Transform3D:
-	var at := Vector3(0, 0.01 + order * 0.0075, -0.1)
-	if is_melding():
+	var at := Vector3(0, 0.01 + order * 0.0055, -0.1)
+	var piled := is_melding() and not _central
+	if piled:
 		at += _pile_center() + Vector3(-0.52 * _pile_scale(), 0, 0)
 		at.z += 0.1
-	return Transform3D(_face_down(Basis.IDENTITY).scaled(Vector3.ONE * (_pile_scale() if is_melding() else 1.1)), at)
+	return Transform3D(_face_down(Basis.IDENTITY).scaled(Vector3.ONE * (_pile_scale() if piled else 1.1)), at)
+
+
+func _pack_spot(seat: int, index: int) -> Transform3D:
+	var out := seat_side(seat).normalized()
+	var at := seat_anchor(seat) - Vector3(out.x, 0, out.y) * 0.12
+	var lean := sin(index * 2.4 + seat) * 0.05
+	at += Vector3(sin(index * 1.7) * 0.012, 0.01 + index * 0.0055, cos(index * 2.9) * 0.012)
+	return Transform3D(_face_down(Basis(Vector3.UP, seat_turn(seat) + lean)).scaled(Vector3.ONE * (0.95 if seat == ME else 0.74)), at)
 
 
 func _pile_center() -> Vector3:
@@ -402,46 +580,19 @@ func _discard_spot(index: int, count: int) -> Transform3D:
 
 
 func order_hand(ids: Array) -> Array:
-	var out := ids.duplicate()
-	var trump: int = view.get("trump", -1)
-	out.sort_custom(func(a, b):
-		var sa := Games.suit(kind, a)
-		var sb := Games.suit(kind, b)
-		var ra := Games.rank(kind, a)
-		var rb := Games.rank(kind, b)
-		if kind == "euchre" and trump >= 0:
-			for pair in [[a, sa, ra], [b, sb, rb]]:
-				if pair[2] == 11 and pair[1] == 3 - trump:
-					if pair[0] == a:
-						sa = trump
-						ra = 15
-					else:
-						sb = trump
-						rb = 15
-				elif pair[2] == 11 and pair[1] == trump:
-					if pair[0] == a:
-						ra = 16
-					else:
-						rb = 16
-		if sort_by_rank:
-			return ra < rb if ra != rb else (sa < sb if sa != sb else a < b)
-		var order := [0, 1, 3, 2, 4] if kind != "blackbird" else [0, 1, 2, 3, 4]
-		if sa != sb:
-			return order[sa] < order[sb]
-		return ra < rb if ra != rb else a < b)
-	return out
+	return Games.arrange(kind, ids, view.get("trump", -1), Config.hand_order(kind))
 
 
 func resort() -> void:
-	sort_by_rank = not sort_by_rank
-	if not _hands.is_empty():
-		_hands[ME] = order_hand(_hands[ME])
-		place(0.3)
+	var want := Config.hand_order(kind)
+	Config.put_hand(kind, "by", "suit" if want.by == "rank" else "rank")
 
 
 func place(time := 0.34, only: Array = [], lift := 0.0, stagger := 0.0) -> void:
 	if is_dice():
 		_place_dice(time)
+		return
+	if _dealing:
 		return
 	var n := 0
 	for seat in _hands.size():
@@ -507,6 +658,8 @@ func _place_stock() -> void:
 	var want := 0
 	if is_melding():
 		want = clampi(ceili(_stock / 4.0), 0 if _stock == 0 else 1, 18)
+	elif kind == "euchre":
+		want = _kitty
 	while _stock_nodes.size() < want:
 		var c := Card3D.new()
 		world.add_child(c)
@@ -529,8 +682,86 @@ func look() -> void:
 	place(0.4)
 
 
+func _blanks(count: int, besides: Array = []) -> Array:
+	var out := []
+	var id := BLANK
+	while out.size() < count:
+		if not _held_anywhere(id) and id not in _nest and id not in besides:
+			var c := _node(id)
+			if not c.visible:
+				c.stop()
+				c.transform = _deck_spot(18)
+			out.append(id)
+		id += 1
+	return out
+
+
+func _veil() -> void:
+	var used := []
+	for s in range(1, view.hands.size()):
+		var known := hand(s).slice(0, view.hands[s].size())
+		known.append_array(_blanks(view.hands[s].size() - known.size(), used))
+		used.append_array(known)
+		view.hands[s] = known
+	if kind == "blackbird" and view.phase == "bid":
+		view.nest = _nest.duplicate() if _nest.size() == view.nest.size() else _blanks(view.nest.size(), used)
+
+
+func _uncover(blank: int, id: int) -> void:
+	var from := _node(blank)
+	var to := _node(id)
+	from.stop()
+	from.visible = false
+	to.stop()
+	to.set_held(false)
+	to.transform = from.transform
+	to.visible = true
+
+
+func _pick(seat: int, id: int, taken: Array) -> int:
+	var held: Array = _hands[seat]
+	if id in held:
+		return id
+	var free := held.filter(func(c): return c >= BLANK and c not in taken)
+	if free.is_empty():
+		free = held.filter(func(c): return c not in taken)
+	if free.is_empty():
+		return id if id >= 0 else _blanks(1, taken)[0]
+	var from: int = free[_rng.randi_range(0, free.size() - 1)]
+	if id < 0:
+		return from
+	held[held.find(from)] = id
+	_uncover(from, id)
+	return id
+
+
+func _faces(e: Dictionary) -> Array:
+	var ids := Array(e.cards)
+	if net == null:
+		return ids
+	var p: int = e.player
+	if e.type == "take_nest" and kind == "blackbird":
+		if p != ME:
+			return _nest.duplicate()
+		for i in mini(ids.size(), _nest.size()):
+			_uncover(_nest[i], ids[i])
+	if p == ME:
+		return ids
+	match e.type:
+		"deal", "draw_stock":
+			return _blanks(ids.size())
+		"buy":
+			return ids.slice(0, 1) + _blanks(ids.size() - 1)
+		"give", "discard", "play", "meld", "lay_off":
+			for i in ids.size():
+				ids[i] = _pick(p, ids[i], ids)
+	return ids
+
+
 func _adopt(check := false) -> void:
 	view = engine.view()
+	if net and not is_dice():
+		_veil()
 	if is_dice():
 		_adopt_dice()
 		return
@@ -562,6 +793,7 @@ func _adopt(check := false) -> void:
 		_melds = view.melds.duplicate(true)
 		_nest = Array(view.nest) if kind == "blackbird" and view.phase == "bid" else []
 		_up = view.up_card
+		_kitty = 3 if kind == "euchre" and _up >= 0 else 0
 	_stock = view.stock
 	if changed:
 		var live := {}
@@ -611,6 +843,7 @@ func _animate(events: Array) -> void:
 	var i := 0
 	while i < events.size() and _alive:
 		var e: Dictionary = events[i]
+		e.last = i == events.size() - 1 or events[i + 1].type != e.type
 		if e.type == "deal":
 			var deals := []
 			while i < events.size() and events[i].type == "deal":
@@ -625,69 +858,225 @@ func _animate(events: Array) -> void:
 		i += 1
 
 
+func _bare(c: Card3D) -> void:
+	c.set_held(false)
+	c.set_dim(0.0)
+	c.set_glow(Color.TRANSPARENT)
+
+
+func _split(order: Array[Card3D]) -> Array:
+	var left: Array[Card3D] = []
+	var right: Array[Card3D] = []
+	var half := order.size() / 2
+	var sides := []
+	for c in order:
+		var to_left := _rng.randi_range(0, 1) == 0
+		if not sides.is_empty() and sides[-1] == to_left and _rng.randf() < 0.6:
+			to_left = not to_left
+		if left.size() >= half:
+			to_left = false
+		elif right.size() >= order.size() - half:
+			to_left = true
+		(left if to_left else right).append(c)
+		sides.append(to_left)
+	return [left, right, sides]
+
+
+func _shuffled(from: Transform3D, aside: float, lean: float, height: float) -> Transform3D:
+	var size := from.basis.get_scale().x
+	return Transform3D(Basis(Vector3.UP, lean) * from.basis, from.origin + Vector3(aside * size, height, 0))
+
+
+func _riffle(order: Array[Card3D], cut: Array, last: bool) -> void:
+	var count := order.size()
+	var rise := count * 0.0028 + 0.05
+	for side in 2:
+		var pack: Array[Card3D] = cut[side]
+		var way := -1.0 if side == 0 else 1.0
+		for i in pack.size():
+			pack[i].glide(_shuffled(_deck_spot(i), way * 0.46, way * -0.13, rise), 0.24 / _tempo(), 0.0, 0.1)
+	await _wait(0.26)
+	if not _alive:
+		return
+	Sound.play("shuffle", 0.9)
+	await _each(count, 0.46 / count, func(i: int):
+		var way := -1.0 if cut[2][i] else 1.0
+		order[i].glide(_shuffled(_deck_spot(i), way * 0.2, way * -0.09, 0.0), 0.13 / _tempo(), 0.0, 0.03))
+	await _wait(0.16)
+	if not _alive:
+		return
+	for i in count:
+		order[i].glide(_deck_spot(i), 0.18 / _tempo())
+	Sound.play("place" if last else "slide", 0.5)
+	await _wait(0.22)
+
+
+func _shuffle(order: Array[Card3D], gather: bool) -> void:
+	var second := _split(order)
+	var between: Array[Card3D] = []
+	between.append_array(second[0])
+	between.append_array(second[1])
+	var first := _split(between)
+	var start: Array[Card3D] = []
+	start.append_array(first[0])
+	start.append_array(first[1])
+	if gather:
+		Sound.play("slide")
+		for i in start.size():
+			start[i].glide(_deck_spot(i), 0.42 / _tempo(), 0.12 * i / start.size() / _tempo(), 0.12)
+		await _wait(0.6)
+	if _alive:
+		await _riffle(between, first, false)
+	if _alive:
+		await _riffle(order, second, true)
+
+
+func _regroup() -> void:
+	for i in _deck.size():
+		_deck[i].glide(_deck_spot(i), 0.2)
+	for s in _packs.size():
+		for i in _packs[s].size():
+			_packs[s][i].glide(_pack_spot(s, i), 0.2)
+
+
 func _deal(deals: Array) -> void:
+	_dealing = true
+	_central = true
+	_hurry = false
+	var again := not cards.is_empty()
 	_hands = []
+	_packs = []
+	_deck = []
 	for s in seats:
 		_hands.append([])
+		_packs.append([])
 	var most := 0
+	var total := 0
 	for d in deals:
-		_hands[d.player] = Array(d.cards)
+		_hands[d.player] = _faces(d)
 		most = maxi(most, d.cards.size())
+		total += d.cards.size()
 	if kind == "blackbird":
-		_nest = Array(view.nest)
+		_nest = Array(view.nest) if net == null else _blanks(view.nest.size())
+	_kitty = 3 if kind == "euchre" else 0
 	_stock = view.stock
-	for id in cards:
-		cards[id].stop()
-		cards[id].set_held(false)
-		cards[id].set_dim(0.0)
-		cards[id].set_glow(Color.TRANSPARENT)
-		cards[id].transform = _deck_spot(id % 20)
-		cards[id].visible = true
-	var order := 0
-	for h in _hands:
-		for id in h:
-			_node(id).transform = _deck_spot(order % 40)
-			order += 1
-	for id in _nest:
-		_node(id).transform = _deck_spot(order % 40)
 	_place_stock()
-	Sound.play("shuffle", 0.8)
-	await _wait(0.55)
+	var turns := []
+	for k in most:
+		for d in deals:
+			if k < d.cards.size():
+				turns.append([d.player, _hands[d.player][k]])
+	for c in _stock_nodes:
+		if c.visible:
+			_deck.append(c)
+	for id in _nest:
+		_deck.append(_node(id))
+	for i in range(turns.size() - 1, -1, -1):
+		_deck.append(_node(turns[i][1]))
+	var side := seat_anchor(maxi(int(view.dealer), 0)) * 1.7
+	var spare: Array[Card3D] = []
+	for id in cards:
+		var c: Card3D = cards[id]
+		c.stop()
+		_bare(c)
+		if c in _deck:
+			if not again:
+				c.transform = _deck_spot(_deck.find(c)).translated(side)
+			c.visible = true
+		elif c.visible:
+			spare.append(c)
+			c.glide(_deck_spot(0), 0.4 / _tempo(), 0.0, 0.1)
+	for c in _stock_nodes:
+		if c.visible and not again:
+			c.transform = c.transform.translated(side)
+	for i in 2:
+		await get_tree().process_frame
+	if not _alive:
+		return
+	await _shuffle(_deck, true)
+	if not _alive:
+		return
+	for c in spare:
+		c.visible = false
+	await _wait(0.12)
+	var pace := clampf(3.0 / maxf(total, 1.0), 0.032, 0.11)
+	await _each(turns.size(), pace, func(k: int):
+		var seat: int = turns[k][0]
+		var c := _node(turns[k][1])
+		_deck.erase(c)
+		_packs[seat].append(c)
+		c.glide(_pack_spot(seat, _packs[seat].size() - 1), 0.32 / _tempo(), 0.0, 0.16, 0.7)
+		if pace > 0.05 or k % 2 == 0:
+			Sound.play("slide", 0.6)
+		if is_melding() and _packs[seat].size() == 1 + k / deals.size() and k % deals.size() == deals.size() - 1:
+			state_changed.emit())
+	await _wait(0.42)
+	if not _alive:
+		return
 	peeking = kind == "spades" and engine.is_legal({"type": "blind_nil"}) and not autoplay
 	if kind == "spades" and not autoplay and not peeking:
 		peeking = int(options.get("blind_nil", 1)) == 1 and view.scores[1] - view.scores[0] >= 100
-	var pace := 0.042 if most * seats < 60 else 0.024
-	var beat := 0
-	for k in most:
-		for d in deals:
-			if k >= d.cards.size() or not _alive:
-				continue
-			var id: int = d.cards[k]
-			var c := _node(id)
-			if d.player == ME:
-				var s := _hand_spot(k, _hands[ME].size(), false)
-				c.set_held(true)
-				var t := world.hold_transform(s.at, s.width, s.tilt, s.order)
-				if peeking:
-					t.basis = _face_down(t.basis)
-				c.glide(t, 0.36 / speed, 0.0, 0.0, 0.6)
-			else:
-				c.glide(_rival_spot(d.player, k, d.cards.size()), 0.34 / speed, 0.0, 0.35, 1.2)
-			if beat % 2 == 0:
-				Sound.play("slide", 0.7)
-			beat += 1
-			await _wait(pace)
-	if not _nest.is_empty():
-		place(0.35, _nest, 0.2)
-	await _wait(0.38)
 	_hands[ME] = order_hand(_hands[ME])
-	place(0.32, _hands[ME])
-	await _wait(0.34)
+	var stock := _deck.map(func(c): return c.transform)
+	_dealing = false
+	_central = false
+	_packs = []
+	_deck = []
+	Sound.play("slide")
+	for s in seats:
+		if not _hands[s].is_empty():
+			place(0.42 / _tempo(), _hands[s], 0.22, (0.024 if s == ME else 0.012) / _tempo())
+	if not _nest.is_empty():
+		place(0.35 / _tempo(), _nest, 0.12)
+	if is_melding():
+		for i in stock.size():
+			var to := _stock_nodes[i].transform
+			_stock_nodes[i].transform = stock[i]
+			_stock_nodes[i].glide(to, 0.4 / _tempo(), 0.0, 0.05)
+	await _wait(0.46 + 0.024 * _hands[ME].size())
+	_hurry = false
+
+
+func _restock() -> void:
+	var under := _discards.slice(0, -1)
+	_dealing = true
+	Sound.play("slide")
+	for i in under.size():
+		var c := _node(under[i])
+		c.visible = i >= under.size() - 24
+		c.glide(_deck_spot(i % 24), 0.4 / _tempo(), 0.0, 0.2)
+	await _wait(0.44)
+	if not _alive:
+		return
+	for id in under:
+		cards[id].visible = false
+	_discards = _discards.slice(-1)
+	_stock = view.stock
+	_place_stock()
+	var pile: Array[Card3D] = []
+	for c in _stock_nodes:
+		if c.visible:
+			pile.append(c)
+	if pile.size() > 1:
+		await _shuffle(pile, false)
+	_dealing = false
+	_hurry = false
+
+
+func _sweep_kitty() -> void:
+	if _kitty == 0:
+		return
+	_kitty = 0
+	var pile := _stock_nodes
+	_stock_nodes = []
+	var to := seat_anchor(maxi(int(view.dealer), 0)) * 1.5
+	for c in pile:
+		c.glide(c.transform.translated(to), 0.4 / _tempo(), 0.0, 0.1).tween_callback(c.queue_free)
 
 
 func _event(e: Dictionary) -> void:
 	var p: int = e.player
-	var ids := Array(e.cards)
+	var ids := _faces(e)
 	match e.type:
 		"hand_start":
 			_trick = []
@@ -695,16 +1084,19 @@ func _event(e: Dictionary) -> void:
 			_melds = []
 			_nest = []
 			_up = -1
+			_kitty = 0
 			selected.clear()
 			state_changed.emit()
 		"turn_up":
+			_place_stock()
+			var top := _node(ids[0])
+			top.stop()
+			top.transform = _deck_spot(_stock_nodes.filter(func(c): return c.visible).size())
 			if is_melding():
 				_discards = ids
-				place(0.3, ids, 0.3)
 			else:
 				_up = ids[0]
-				_node(_up).transform = _deck_spot(4)
-				place(0.4, ids, 0.5)
+			place(0.4 / _tempo(), ids, 0.35)
 			Sound.play("place")
 			await _wait(0.4)
 		"bid":
@@ -720,6 +1112,7 @@ func _event(e: Dictionary) -> void:
 		"trump":
 			said.emit(p, Games.suit_name(kind, e.a) + (tr(", alone") if e.b else ""), 2)
 			_up = -1
+			_sweep_kitty()
 			for h in _hands.size():
 				if h == ME:
 					_hands[ME] = order_hand(_hands[ME])
@@ -741,7 +1134,7 @@ func _event(e: Dictionary) -> void:
 			for id in ids:
 				_hands[p].erase(id)
 				_hands[e.a].append(id)
-			if p == seats - 1:
+			if e.last:
 				_hands[ME] = order_hand(_hands[ME])
 				Sound.play("slide")
 				place(0.55, [], 0.3)
@@ -852,17 +1245,8 @@ func _event(e: Dictionary) -> void:
 			state_changed.emit()
 			await _wait(0.5)
 		"reshuffle":
-			Sound.play("shuffle")
 			note.emit(tr("The discards become the new stock"))
-			var top := _discards.slice(-1)
-			for id in _discards.slice(0, -1):
-				cards[id].glide(_deck_spot(6), 0.4)
-			await _wait(0.45)
-			for id in _discards.slice(0, -1):
-				cards[id].visible = false
-			_discards = top
-			_stock = view.stock
-			_place_stock()
+			await _restock()
 		"note":
 			match e.text:
 				"moon":
@@ -959,7 +1343,7 @@ func clear_selection() -> void:
 
 
 func card_at(point: Vector2) -> int:
-	if _hands.is_empty():
+	if _hands.is_empty() or _dealing:
 		return -1
 	var ids: Array = _hands[ME]
 	for i in range(ids.size() - 1, -1, -1):
@@ -992,6 +1376,10 @@ func _table_target(point: Vector2) -> Dictionary:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if paused or not _alive:
+		return
+	if _dealing:
+		if event is InputEventMouseButton and event.pressed:
+			_hurry = true
 		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.pressed:
@@ -1231,6 +1619,7 @@ func _tap_die(point: Vector2) -> void:
 	Sound.play("click")
 	if engine.is_legal(move):
 		engine.play(move)
+		_kept = move
 		view = engine.view()
 		for e in engine.take_events():
 			_dice_event(e)

@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+tools/fetch_opus.sh
 mode=${1:-debug}
 arch=arm64
 preset=Android

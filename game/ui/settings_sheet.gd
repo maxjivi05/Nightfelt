@@ -3,12 +3,13 @@ extends Sheet
 
 var _section: VBoxContainer
 var _tabs := "graphics"
+var _kind := ""
 
 
 func _init(tab := "graphics") -> void:
 	super(tr("Settings"), 980)
 	_tabs = tab
-	body.add_child(Kit.segments([[tr("Graphics"), "graphics"], [tr("Table"), "table"], [tr("Game"), "play"]], tab, _open))
+	body.add_child(Kit.segments([[tr("Graphics"), "graphics"], [tr("Table"), "table"], [tr("Game"), "play"], [tr("Hands"), "hands"]], tab, _open))
 	_section = Kit.column(30)
 	body.add_child(_section)
 	_open(tab)
@@ -26,6 +27,8 @@ func _open(tab: String) -> void:
 			_table()
 		"play":
 			_play()
+		"hands":
+			_hands()
 
 
 func _choice(title: String, section: String, key: String, values: Array, refresh := false) -> void:
@@ -36,6 +39,18 @@ func _choice(title: String, section: String, key: String, values: Array, refresh
 		if refresh:
 			_open.call_deferred(_tabs)))
 	_section.add_child(c)
+
+
+func _pick(title: String, values: Array, current, key: String) -> void:
+	var c := Kit.column(14)
+	c.add_child(Kit.label(title, 34, Kit.IVORY, false, 600))
+	c.add_child(Kit.segments(values, current, func(v): _reorder(key, v)))
+	_section.add_child(c)
+
+
+func _reorder(key: String, value) -> void:
+	Config.put_hand(_kind, key, value)
+	_open.call_deferred("hands")
 
 
 func _graphics() -> void:
@@ -66,6 +81,46 @@ func _graphics() -> void:
 	_choice(tr("Glow"), "graphics", "bloom", [[tr("Off"), 0], [tr("On"), 1]], true)
 	_choice(tr("Frame rate"), "graphics", "fps", [["30", 30], ["60", 60], ["120", 120]], true)
 	_choice(tr("Show frame rate"), "graphics", "show_fps", [[tr("Off"), 0], [tr("On"), 1]])
+
+
+func _hands() -> void:
+	if _kind == "":
+		_kind = Games.ORDER[int(Config.data.play.get("last", 0))]
+		if _kind == "ten_thousand":
+			_kind = Games.ORDER[0]
+	var want := Config.hand_order(_kind)
+	var kinds := []
+	for k in Games.ORDER:
+		if k != "ten_thousand":
+			kinds.append([tr(Games.title(k)), k])
+	_section.add_child(Kit.segments(kinds, _kind, func(k):
+		_kind = k
+		_open.call_deferred("hands")))
+	var preview := HandPreview.new()
+	preview.show_hand(_kind, want)
+	_section.add_child(preview)
+	var bird := _kind == "blackbird"
+	_pick(tr("Group by"), [[tr("Color") if bird else tr("Suit"), "suit"], [tr("Value"), "rank"]], want.by, "by")
+	_pick(tr("Order"), [[tr("High to low"), 1], [tr("Low to high"), 0]], want.high_first, "high_first")
+	if Games.has_trump(_kind):
+		_pick(tr("Trump first"), [[tr("On"), 1], [tr("Off"), 0]], want.trump_first, "trump_first")
+	var c := Kit.column(14)
+	c.add_child(Kit.label(tr("Color order") if bird else tr("Suit order"), 34, Kit.IVORY, false, 600))
+	var row := Kit.row(16)
+	for i in 4:
+		var s := int(want.suits[i])
+		var b := Kit.icon_button("menu", tr(Games.suit_name(_kind, s)), 132)
+		b.icon = Games.suit_icon(_kind, s)
+		for state in ["icon_normal_color", "icon_hover_color", "icon_pressed_color", "icon_focus_color"]:
+			b.add_theme_color_override(state, Games.suit_color(_kind, s))
+		b.pressed.connect(func():
+			var order: Array = want.suits.duplicate()
+			order.remove_at(i)
+			order.push_front(s)
+			_reorder("suits", order))
+		row.add_child(b)
+	c.add_child(row)
+	_section.add_child(c)
 
 
 func _rule() -> ColorRect:
@@ -120,6 +175,7 @@ func _play() -> void:
 	_choice(tr("Opponents"), "play", "level", levels)
 	_choice(tr("Speed"), "play", "speed", [[tr("Relaxed"), 0], [tr("Normal"), 1], [tr("Fast"), 2]])
 	_choice(tr("Playing a card"), "play", "one_tap", [[tr("Tap twice"), 0], [tr("Tap once"), 1]])
+	_choice(tr("Turn timer"), "play", "clock", Games.clocks())
 	_choice(tr("Hints"), "play", "hints", [[tr("On"), 1], [tr("Off"), 0]])
 	_choice(tr("Sound"), "play", "sound", [[tr("Off"), 0.0], [tr("Low"), 0.4], [tr("Full"), 0.8]])
 	_choice(tr("Vibration"), "play", "haptics", [[tr("On"), 1], [tr("Off"), 0]])

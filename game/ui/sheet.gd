@@ -11,6 +11,7 @@ var _width := 760.0
 var _title: Label
 var _head: VBoxContainer
 var _dismiss := true
+var _keys := 0.0
 
 
 func _init(title: String, width := 760.0, dismiss := true) -> void:
@@ -44,6 +45,7 @@ func _init(title: String, width := 760.0, dismiss := true) -> void:
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	_scroll.follow_focus = true
 	outer.add_child(_scroll)
 	body = Kit.column(24)
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -57,10 +59,22 @@ func _ready() -> void:
 	add_to_group("sheets")
 	body.minimum_size_changed.connect(_fit)
 	resized.connect(_fit)
+	for part in [_head, footer]:
+		part.minimum_size_changed.connect(_fit)
+	_panel.minimum_size_changed.connect(_center, CONNECT_DEFERRED)
 	_fit.call_deferred()
 	modulate.a = 0.0
 	create_tween().tween_property(self, "modulate:a", 1.0, 0.16)
 	_panel.set_deferred("scale", Vector2.ONE)
+
+
+func _process(_delta: float) -> void:
+	if not DisplayServer.has_feature(DisplayServer.FEATURE_VIRTUAL_KEYBOARD):
+		return
+	var keys := DisplayServer.virtual_keyboard_get_height() * get_viewport_rect().size.y / maxf(DisplayServer.window_get_size().y, 1.0)
+	if keys != _keys:
+		_keys = keys
+		_fit()
 
 
 func crown() -> void:
@@ -75,6 +89,7 @@ func _fit() -> void:
 		return
 	var v := get_viewport_rect().size
 	var m := Kit.safe_margins(v)
+	v.y -= _keys
 	var w := minf(_width, v.x - 64 - m.x - m.z)
 	var inner := w - 96
 	_scroll.custom_minimum_size = Vector2(inner, 0)
@@ -82,7 +97,12 @@ func _fit() -> void:
 	footer.visible = footer.get_child_count() > 0
 	if footer.visible:
 		room -= footer.get_combined_minimum_size().y + 34
-	_scroll.custom_minimum_size = Vector2(inner, minf(body.get_combined_minimum_size().y, room))
+	_scroll.custom_minimum_size = Vector2(inner, clampf(room, 0.0, body.get_combined_minimum_size().y))
+	_center()
+
+
+func _center() -> void:
+	var v := get_viewport_rect().size - Vector2(0, _keys)
 	_panel.reset_size()
 	_panel.position = ((v - _panel.size) * 0.5).max(Vector2(32, 32))
 

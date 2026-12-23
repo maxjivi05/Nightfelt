@@ -10,6 +10,8 @@ var fps: Label
 var _last := {}
 var _gpu := 0.0
 var _backed := -1000
+var lobby: LobbySheet
+var _opening := false
 
 
 func _ready() -> void:
@@ -28,7 +30,13 @@ func _ready() -> void:
 	root = Control.new()
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_to_group("stage")
 	layer.add_child(root)
+	var top := Control.new()
+	top.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top.add_to_group("top")
+	layer.add_child(top)
 	fps = Kit.label("", 28, Kit.MUTED)
 	fps.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
 	fps.grow_horizontal = Control.GROW_DIRECTION_BOTH
@@ -37,7 +45,11 @@ func _ready() -> void:
 	layer.add_child(fps)
 	get_viewport().size_changed.connect(_resize)
 	_resize()
-	if args.has("out") or args.has("tour") or args.has("soak"):
+	Online.seated.connect(_on_seated)
+	Online.fed.connect(_on_fed)
+	Online.refused.connect(_on_refused)
+	Online.invited.connect(_on_invited)
+	if args.has("out") or args.has("tour") or args.has("soak") or args.has("online") or args.has("voice") or args.has("idle") or args.has("deal"):
 		Config.persist = false
 		var d: Node = load("res://dev/director.gd").new()
 		d.set("main", self)
@@ -45,6 +57,9 @@ func _ready() -> void:
 		add_child(d)
 		return
 	show_home()
+	if Online.last_room() != "":
+		var room := Online.last_room()
+		_offer(tr("Your table is still open"), tr("Rejoin"), func(): Online.join(room), Online.leave_last)
 
 
 func _scale_ui() -> void:
@@ -83,7 +98,7 @@ func show_home() -> void:
 	home.open_settings.connect(func(): root.add_child(SettingsSheet.new()))
 
 
-func start(kind: String, players: int, options: Dictionary, saved = null, auto := false) -> void:
+func start(kind: String, players: int, options: Dictionary, saved = null, auto := false, net: Node = null) -> void:
 	home = null
 	_last = {"kind": kind, "players": players, "options": options}
 	game = Match.new()
@@ -95,7 +110,7 @@ func start(kind: String, players: int, options: Dictionary, saved = null, auto :
 	var began := game
 	if saved:
 		game.people = saved.people
-	game.begin(world, kind, players, options, saved)
+	game.begin(world, kind, players, options, saved, net)
 	hud = Hud.new(began, world)
 	root.add_child(hud)
 	hud.leave.connect(leave)
@@ -125,8 +140,83 @@ func _drop_table() -> void:
 
 
 func leave() -> void:
+	if game and game.net:
+		game.net.leave()
 	_drop_table()
 	show_home()
+
+
+func _clear_sheets() -> void:
+	for s in get_tree().get_nodes_in_group("sheets"):
+		s.close()
+
+
+func _online_game() -> bool:
+	return game != null and game.net != null
+
+
+func _on_seated() -> void:
+	if Online.table.stage != "lobby" or _online_game() or is_instance_valid(lobby):
+		return
+	_clear_sheets()
+	if game:
+		_drop_table()
+		show_home()
+	lobby = LobbySheet.new()
+	root.add_child(lobby)
+
+
+func _on_fed() -> void:
+	if _online_game() or _opening:
+		return
+	_opening = true
+	_clear_sheets()
+	lobby = null
+	var open := func():
+		_opening = false
+		if not Online.at_table() or Online.feed.is_empty():
+			show_home()
+			return
+		var t := Online.table
+		start(t.kind, t.seats, t.options, null, false, Online)
+	if game:
+		_drop_table()
+		open.call()
+	elif is_instance_valid(home):
+		home.vanish(open)
+	else:
+		open.call()
+
+
+func _on_refused(why: String) -> void:
+	Kit.toast(Online.explain(why))
+	if is_instance_valid(lobby):
+		lobby.close()
+		lobby = null
+	if _online_game():
+		_clear_sheets()
+		_drop_table()
+		show_home()
+
+
+func _on_invited(invite: Dictionary) -> void:
+	if Online.code == invite.room:
+		return
+	_offer(tr("%s invites you to %s") % [invite.from.nick, tr(Games.title(invite.kind))], tr("Join"), func():
+		Online.dismiss(invite.room)
+		if _online_game():
+			_drop_table()
+			show_home()
+		if is_instance_valid(lobby):
+			lobby.close()
+			lobby = null
+		Online.join(invite.room), Online.dismiss.bind(invite.room))
+
+
+func _offer(title: String, action: String, yes: Callable, no: Callable) -> void:
+	for b in get_tree().get_nodes_in_group("banner"):
+		b.queue_free()
+	get_tree().get_first_node_in_group("top").add_child(Banner.new(title, action, yes, no))
 
 
 func _notification(what: int) -> void:

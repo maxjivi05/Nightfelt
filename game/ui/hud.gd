@@ -13,12 +13,20 @@ var _status: PanelContainer
 var _status_row: HBoxContainer
 var _actions: Container
 var _panel: PanelContainer
-var _toast: PanelContainer
 var _corner: Container
 var _bid := 0
 var _margins := Vector4.ZERO
 var _message: Label
 var _was_portrait := false
+var _chat: Button
+var _link: Label
+var _board: Sheet
+var _next: Button
+var _asked := false
+var voice: Voice
+var _mic: Button
+var _sitting := {}
+var _left := -1
 
 const TONES := [Color("d8a650"), Color("6f9ee8"), Color("79cfa0"), Color("e0828a"), Color("b492dd")]
 
@@ -46,13 +54,27 @@ func _ready() -> void:
 	_status_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_status.add_child(_status_row)
 	add_child(_status)
-	_corner = Kit.row(16)
+	_corner = GridContainer.new()
+	_corner.add_theme_constant_override("h_separation", 16)
+	_corner.add_theme_constant_override("v_separation", 16)
 	add_child(_corner)
+	if game.net:
+		_chat = Kit.icon_button("chat", tr("Chat"))
+		_chat.pressed.connect(func():
+			Kit.badge(_chat, 0)
+			Kit.open(ChatSheet.new()))
+		_corner.add_child(_chat)
+		var smile := Kit.icon_button("smile", tr("Reactions"))
+		smile.pressed.connect(func(): Kit.open(ReactSheet.new()))
+		_corner.add_child(smile)
+		_mic = Kit.icon_button("mic", tr("Voice chat"))
+		_mic.pressed.connect(_toggle_mic)
+		_corner.add_child(_mic)
 	if not game.is_dice():
 		var sort := Kit.icon_button("sort", tr("Sort hand"))
 		sort.pressed.connect(game.resort)
 		_corner.add_child(sort)
-	if Config.get_value("play", "hints"):
+	if Config.get_value("play", "hints") and game.net == null:
 		var h := Kit.icon_button("hint", tr("Hint"))
 		h.pressed.connect(_hint)
 		_corner.add_child(h)
@@ -61,15 +83,18 @@ func _ready() -> void:
 		p.seat = s
 		p.who = game.people[s].name
 		p.tone = TONES[s] if not Games.INFO[game.kind].teams else (TONES[0] if s % 2 == 0 else TONES[1])
+		p.tapped.connect(func(): Kit.open(PersonSheet.new(game.net.player(s), voice, s)))
 		add_child(p)
 		plates.append(p)
 	game.state_changed.connect(refresh)
 	game.human_turn.connect(_on_turn)
 	game.human_done.connect(_clear)
-	game.said.connect(func(seat, text, tone): plates[seat].say(text, tone, plates[seat].position.y < size.y * 0.45))
-	game.note.connect(toast)
+	game.said.connect(func(seat, text, tone): plates[seat].say(text, tone, _low(seat)))
+	game.note.connect(Kit.toast)
 	game.hand_finished.connect(_summary)
 	game.selection_changed.connect(_offer)
+	if game.net:
+		_join_in()
 	resized.connect(layout)
 	world.framed.connect(layout)
 	layout.call_deferred()
@@ -77,6 +102,127 @@ func _ready() -> void:
 		_on_turn.call_deferred()
 	elif game.view.get("hand_over", false):
 		_summary.call_deferred()
+
+
+func _toggle_mic() -> void:
+	if voice.on:
+		voice.set_mic_muted(not voice.mic_muted)
+	else:
+		voice.mic_muted = false
+		voice.set_on(true)
+
+
+func _show_mic() -> void:
+	var talking := voice.on and not voice.mic_muted
+	_mic.icon = load("res://icons/%s.png" % ("mic_off" if voice.on and voice.mic_muted else "mic"))
+	Kit.tint(_mic, Kit.BRASS if talking else Color(Kit.RAISED, 0.94), Kit.INK if talking else (Kit.WARN if voice.on else Kit.IVORY))
+
+
+func _exit_tree() -> void:
+	if voice:
+		voice.detach()
+
+
+func _join_in() -> void:
+	voice = Voice.new()
+	add_child(voice)
+	voice.attach(game.net)
+	voice.seat = Match.ME
+	voice.changed.connect(_show_mic)
+	voice.refused.connect(Kit.toast)
+	voice.talking.connect(func(seat, on):
+		if seat >= 0 and seat < plates.size():
+			plates[seat].talking = on)
+	game.net.changed.connect(_hush)
+	game.net.seated.connect(_meet)
+	game.net.linked.connect(_on_link)
+	game.net.reacted.connect(func(seat, which): plates[seat].react(which, _low(seat)))
+	game.net.chatted.connect(func(line):
+		if get_tree().get_first_node_in_group("chat"):
+			return
+		Kit.badge(_chat, game.net.unread)
+		if not line.mine and line.seat > 0:
+			plates[line.seat].say(line.text if line.text.length() < 30 else line.text.left(28).strip_edges() + "…", 0, _low(line.seat)))
+	game.state_changed.connect(func():
+		if _board and not game.view.hand_over:
+			_board.close()
+			_board = null)
+	_meet()
+
+
+func _low(seat: int) -> bool:
+	return plates[seat].position.y < size.y * 0.45
+
+
+func _on_link(on: bool) -> void:
+	if _link:
+		_link.queue_free()
+		_link = null
+	if on:
+		return
+	_link = Kit.pill(Kit.label(tr("Reconnecting"), 34, Kit.IVORY, false, 600))
+	add_child(_link)
+	_place_floating()
+
+
+func _hush() -> void:
+	for p in plates:
+		var who = game.net.player(p.seat)
+		var id: String = who.id if who else ""
+		if p.seat == Match.ME:
+			continue
+		if _sitting.get(p.seat, "") != id:
+			_sitting[p.seat] = id
+			voice.forget_player(p.seat)
+		var quiet: bool = game.net.is_muted(id) or game.net.is_blocked(id)
+		if quiet != voice.is_player_muted(p.seat):
+			voice.set_player_muted(p.seat, quiet)
+
+
+func _meet() -> void:
+	game.meet()
+	_hush()
+	for p in plates:
+		p.who = game.people[p.seat].name
+		p.open = p.seat != Match.ME and game.net.player(p.seat) != null
+	refresh()
+	var me = game.net.player(Match.ME)
+	if me and me.away and not _asked:
+		_asked = true
+		_clear()
+		_show_actions([[tr("I'm back"), game.net.tell.bind({"t": "back"}), true]])
+		_place_floating()
+	elif _asked and me and not me.away:
+		_asked = false
+		_clear()
+	_update_board()
+
+
+func _update_board() -> void:
+	if _next == null or not is_instance_valid(_next):
+		return
+	var over: bool = game.view.match_over
+	var ready: bool = game.net.me.get("id", "") in game.net.table.get("ready", [])
+	_next.disabled = ready or (over and not game.net.hosting())
+	if over:
+		_next.text = tr("Play again") if game.net.hosting() else tr("Waiting for %s") % game.net.host_name()
+	else:
+		var left := ceili(game.net.left())
+		_next.text = tr("Waiting for the others") if ready else tr("Next hand")
+		if left >= 0:
+			_next.text += "  %d" % left
+
+
+func _process(_delta: float) -> void:
+	if game.net and _board and is_instance_valid(_board):
+		_update_board()
+	var left := ceili(game.left())
+	for p in plates:
+		p.left = left if p.active else -1
+	if left != _left:
+		_left = left
+		if game.human and left > 0 and left <= 5:
+			Sound.play("click", 0.6)
 
 
 func layout() -> void:
@@ -87,6 +233,7 @@ func layout() -> void:
 	var l := _margins.x + 28
 	var t := _margins.y + 24
 	_top.position = Vector2(l, t)
+	_corner.columns = 2 if world.portrait else 4
 	_corner.reset_size()
 	_corner.position = Vector2(v.x - _margins.z - 28 - _corner.size.x, t)
 	game.set_area(Rect2(_margins.x, _margins.y, v.x - _margins.x - _margins.z, v.y - _margins.y - _margins.w))
@@ -103,7 +250,11 @@ func _place_floating() -> void:
 	_status.position = Vector2((v.x - _status.size.x) * 0.5, _margins.y + 24)
 	if not world.portrait or _status.position.x < 160:
 		_status.position = Vector2(_margins.x + 156, _margins.y + 24)
+	if _link:
+		_link.reset_size()
+		_link.position = Vector2((v.x - _link.size.x) * 0.5, v.y * 0.30)
 	for p in plates:
+		p.room = 400.0 if world.portrait or v.x > 2000.0 else 170.0
 		p.refresh()
 		p.position = _plate_spot(p, v)
 	if _actions:
@@ -212,6 +363,10 @@ func _contract(text: String) -> String:
 
 
 func _detail(seat: int, view: Dictionary) -> String:
+	if game.net:
+		var p = game.net.player(seat)
+		if p and (p.away or not p.here):
+			return tr("Away")
 	match game.kind:
 		"blackbird":
 			if view.phase == "bid":
@@ -231,9 +386,9 @@ func _detail(seat: int, view: Dictionary) -> String:
 			var made: String = tr("Maker, ") if view.contract_player == seat else ""
 			return made + _plural(view.tricks[seat], "trick") if made != "" or view.tricks[seat] > 0 else ""
 		"shanghai":
-			return "%s, %s" % [_plural(game.hand(seat).size(), "card"), _plural(view.buys_left[seat], "buy")] if not view.buys_left.is_empty() else ""
+			return "%s, %s" % [_plural(game.held(seat), "card"), _plural(view.buys_left[seat], "buy")] if not view.buys_left.is_empty() else ""
 		"rummy":
-			return _plural(game.hand(seat).size(), "card")
+			return _plural(game.held(seat), "card")
 	return ""
 
 
@@ -308,7 +463,7 @@ func _offer() -> void:
 			_say(tr("Put five cards back"))
 			_show_actions([[tr("Put back %d of 5") % chosen.size(), _move.bind("discard", 0, chosen), true, not game.engine.is_legal({"type": "discard", "cards": chosen})]])
 		"name":
-			_suit_panel(tr("Name the trump colour"), [0, 1, 2, 3])
+			_suit_panel(tr("Name the trump color"), [0, 1, 2, 3])
 		"give":
 			var way: String = {1: tr("left"), 2: tr("right"), 3: tr("across")}.get((int(view.hand_no) - 1) % 4 + 1, "")
 			_say(tr("Pass three cards %s") % way)
@@ -505,33 +660,10 @@ func _pop(p: Control) -> void:
 	t.tween_property(p, "modulate:a", 1.0, 0.14)
 
 
-func toast(text: String) -> void:
-	if text == "":
-		return
-	if _toast:
-		_toast.queue_free()
-	_toast = PanelContainer.new()
-	_toast.add_theme_stylebox_override("panel", Kit.box(Kit.IVORY, 40, Color.TRANSPARENT, 0, Vector2(44, 22), 26))
-	_toast.add_child(Kit.label(text, 36, Kit.INK, false, 600))
-	_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_toast)
-	_toast.reset_size()
-	var v := get_viewport_rect().size
-	_toast.position = Vector2((v.x - _toast.size.x) * 0.5, v.y * 0.40)
-	var b := _toast
-	b.modulate.a = 0.0
-	var t := b.create_tween()
-	t.tween_property(b, "modulate:a", 1.0, 0.15)
-	t.tween_interval(maxf(1.7, text.length() * 0.09))
-	t.tween_property(b, "modulate:a", 0.0, 0.3)
-	t.tween_callback(b.queue_free)
-	b.tree_exited.connect(func(): if _toast == b: _toast = null)
-
-
 func _hint() -> void:
 	if not game.human:
 		return
-	toast(tr("Thinking it through"))
+	Kit.toast(tr("Thinking it through"))
 	var move := await game.hint()
 	if move.is_empty():
 		return
@@ -569,14 +701,20 @@ func _hint() -> void:
 			text = tr("Play this one")
 		"keep":
 			text = tr("Keep these")
-	toast(text)
+	Kit.toast(text)
 
 
 func _open_menu() -> void:
 	game.paused = true
-	var sheet := Sheet.new(tr("Paused"), 720)
+	var sheet := Sheet.new(tr("Paused") if game.net == null else Games.title(game.kind), 720)
 	add_child(sheet)
 	var c := sheet.body
+	if voice and voice.on:
+		var hush := Kit.button(tr("Turn off voice chat"))
+		hush.pressed.connect(func():
+			sheet.close()
+			voice.set_on(false))
+		c.add_child(hush)
 	for item in [[tr("Resume"), true, func(): sheet.close()], [tr("How to play"), false, func():
 			sheet.close()
 			open_rules.emit()], [tr("Settings"), false, func():
@@ -596,9 +734,11 @@ func _summary() -> void:
 	var teams: bool = Games.INFO[game.kind].teams
 	var won: bool = over and 0 in view.winners
 	await get_tree().create_timer(0.5).timeout
-	if not is_inside_tree():
+	if not is_inside_tree() or (game.net and not game.view.hand_over):
 		return
-	if over:
+	if _board and is_instance_valid(_board):
+		_board.close()
+	if over and game.witnessed:
 		Sound.play("win" if won else "lose")
 		_record(won)
 	var heading := tr("You win") if won else (tr("%s wins") % (tr("The other side") if teams else game.people[view.winners[0]].name) if over and not view.winners.is_empty() else (tr("Hand %d") % view.hand_no))
@@ -606,6 +746,7 @@ func _summary() -> void:
 	if won:
 		sheet.crown()
 	add_child(sheet)
+	_board = sheet
 	var c := sheet.body
 	var grid := GridContainer.new()
 	grid.columns = 3
@@ -643,6 +784,16 @@ func _summary() -> void:
 	r.add_child(out)
 	r.add_child(go)
 	out.pressed.connect(func(): leave.emit())
+	if game.net:
+		_next = go
+		_update_board()
+		go.pressed.connect(func():
+			go.disabled = true
+			if over:
+				game.net.tell({"t": "start"})
+			else:
+				game.proceed())
+		return
 	go.pressed.connect(func():
 		sheet.close()
 		if over:

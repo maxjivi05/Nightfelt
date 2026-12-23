@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+tools/fetch_opus.sh
 mode=${1:-release}
 team=${IOS_TEAM_ID:-TEAMID0000}
 godot=${GODOT:-.tools/bin/godot}

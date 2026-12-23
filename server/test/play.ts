@@ -56,7 +56,7 @@ class Line {
 }
 
 const account = async (nick: string): Promise<Account> => (await fetch(BASE + "/v1/account", { method: "POST", body: JSON.stringify({ nick }) })).json() as any;
-const room = async (who: Account, kind: string, seats: number, options = {}) => (await fetch(BASE + "/v1/rooms", { method: "POST", headers: { authorization: `Bearer ${who.id}.${who.secret}` }, body: JSON.stringify({ kind, seats, options }) })).json() as any;
+const room = async (who: Account, kind: string, seats: number, options = {}, limit?: number) => (await fetch(BASE + "/v1/rooms", { method: "POST", headers: { authorization: `Bearer ${who.id}.${who.secret}` }, body: JSON.stringify({ kind, seats, options, limit }) })).json() as any;
 
 async function match(kind: string, seats: number, options: Record<string, number>, people: Account[]) {
 	const made = await room(people[0], kind, seats, options);
@@ -236,6 +236,47 @@ async function social() {
 	console.log("social checks done");
 }
 
+async function clock() {
+	const [ann, bob] = await Promise.all([account("Ann"), account("Bob")]);
+	const sit = async (limit: number | undefined, kind = "euchre") => {
+		const made = await room(ann, kind, 4, {}, limit);
+		const a = new Line("/v1/rooms/" + made.code, ann), b = new Line("/v1/rooms/" + made.code, bob);
+		await a.wait(m => m.t === "table", "clock seat a");
+		await b.wait(m => m.t === "table", "clock seat b");
+		return { a, b, code: made.code };
+	};
+	const odd = await sit(7), plain = await sit(undefined);
+	check(odd.a.last("table").limit === 60 && plain.a.last("table").limit === 60, "unknown limits fall back to 60");
+	const quick = await sit(15), free = await sit(0);
+	check(quick.a.last("table").limit === 15 && free.a.last("table").limit === 0, "limit is shown to the table");
+	quick.a.send({ t: "start" });
+	free.a.send({ t: "start" });
+	const q = await quick.a.wait(m => m.t === "steps", "quick start");
+	const f = await free.a.wait(m => m.t === "steps", "free start");
+	check(q.due > 21000 && q.due < 27000, "first turn has the limit and deal time, got " + q.due);
+	check(f.due === 0, "no countdown when the timer is off");
+	const began = Date.now();
+	await sleep(q.due - 1500);
+	check(quick.a.last("steps").seq === q.seq, "nobody is hurried early");
+	const next = await quick.a.wait(m => m.t === "steps" && m.seq > q.seq, "missed turn is played", 5000);
+	check(!quick.a.last("table").players.some((p: any) => p?.away), "one missed turn does not mark away");
+	check(next.due > 14900 && next.due < 20000, "next turn gets the limit, got " + next.due);
+	for (const end = Date.now() + 75000; Date.now() < end && !quick.a.last("table").players.some((p: any) => p?.away); ) await sleep(100);
+	check(quick.a.last("table").players.some((p: any) => p?.away), "two missed turns in a row mark away");
+	check(free.a.last("steps").seq === f.seq && Date.now() - began > 30000, "timer off waits for the player");
+	const seat = new Engine(module);
+	seat.setup("euchre", 4, {});
+	seat.load(Uint8Array.from(Buffer.from(f.steps.at(-1).s, "base64")));
+	const waiting = free.a.last("table").players[seat.turn()];
+	const [gone, stays] = waiting.id === ann.id ? [free.a, free.b] : [free.b, free.a];
+	stays.clear();
+	gone.ws.terminate();
+	const dropped = await stays.wait(m => m.t === "table" && m.players.some((p: any) => p && !p.here), "drop seen");
+	check(dropped.due > 15000 && dropped.due <= 20000, "a dropped player still has a limit, got " + dropped.due);
+	await stays.wait(m => m.t === "steps", "a bot covers the dropped player", 23000);
+	console.log("clock checks done");
+}
+
 try {
 	for (let i = 0; ; ++i) {
 		try { if ((await fetch(BASE + "/v1/health")).ok) break; } catch {}
@@ -244,6 +285,7 @@ try {
 	}
 	const people = await Promise.all(["Ann", "Bob", "Cy", "Dee"].map(account));
 	if (!only) await social();
+	if (!only || only === "clock") await clock();
 	await match("blackbird", 4, { target: 200 }, people.slice(0, 2));
 	await match("spades", 4, { target: 200 }, people);
 	await match("hearts", 4, { target: 50 }, people.slice(0, 3));

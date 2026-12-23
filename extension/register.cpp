@@ -1,4 +1,5 @@
 #include "card_engine.h"
+#include "voice.h"
 
 #include <gdextension_interface.h>
 #include <godot_cpp/godot.hpp>
@@ -6,8 +7,10 @@
 using namespace godot;
 
 static void initialize(ModuleInitializationLevel level) {
-	if (level == MODULE_INITIALIZATION_LEVEL_SCENE)
-		GDREGISTER_CLASS(CardEngine);
+	if (level != MODULE_INITIALIZATION_LEVEL_SCENE)
+		return;
+	GDREGISTER_CLASS(CardEngine);
+	GDREGISTER_CLASS(VoiceCodec);
 }
 
 static void terminate(ModuleInitializationLevel) {}

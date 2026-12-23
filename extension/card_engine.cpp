@@ -1,5 +1,7 @@
 #include "card_engine.h"
 
+#include <algorithm>
+
 #include <godot_cpp/core/class_db.hpp>
 
 namespace godot {
@@ -55,6 +57,76 @@ void CardEngine::join() {
 	busy = false;
 }
 
+int CardEngine::local(int player) const {
+	return player < 0 || !home ? player : (player - home + seats) % seats;
+}
+
+int CardEngine::local_team(int team) const {
+	if (team < 0 || !home)
+		return team;
+	for (int i = 0; i < seats; ++i)
+		if (game->team_of((i + home) % seats) == team)
+			return i;
+	return team;
+}
+
+PackedInt32Array CardEngine::turned(const std::vector<int> &v) const {
+	PackedInt32Array out = ints(v);
+	if (home && int(v.size()) == seats)
+		for (int i = 0; i < seats; ++i)
+			out.set(i, v[size_t((i + home) % seats)]);
+	return out;
+}
+
+PackedInt32Array CardEngine::placed(const std::vector<int> &players) const {
+	std::vector<int> out;
+	for (int p : players)
+		out.push_back(local(p));
+	if (home)
+		std::sort(out.begin(), out.end());
+	return ints(out);
+}
+
+Dictionary CardEngine::tell(const nf::Event &e) const {
+	int player = local(e.player);
+	int a = e.a;
+	PackedInt32Array cards = ints(e.cards);
+	switch (e.type) {
+		case nf::Ev::Give:
+			a = local(a);
+			break;
+		case nf::Ev::HandEnd:
+			player = local_team(e.player);
+			a = local(a);
+			break;
+		case nf::Ev::MatchEnd:
+			player = local_team(e.player);
+			if (!e.cards.empty()) {
+				a = local(a);
+				cards = placed(e.cards);
+			}
+			break;
+		case nf::Ev::Note:
+			if (e.text == "sudden_death") {
+				a = 0;
+				for (int p = 0; p < seats; ++p)
+					if (e.a >> p & 1)
+						a |= 1 << local(p);
+			}
+			break;
+		default:
+			break;
+	}
+	Dictionary d;
+	d["type"] = EVENTS[int(e.type)];
+	d["player"] = player;
+	d["a"] = a;
+	d["b"] = e.b;
+	d["cards"] = cards;
+	d["text"] = String::utf8(e.text.c_str());
+	return d;
+}
+
 bool CardEngine::setup(const String &p_kind, int players, const Dictionary &options) {
 	join();
 	nf::Options o;
@@ -63,6 +135,7 @@ bool CardEngine::setup(const String &p_kind, int players, const Dictionary &opti
 		o.push_back({ std::string(String(keys[i]).utf8().get_data()), int(options[keys[i]]) });
 	kind = p_kind;
 	seats = players;
+	home = 0;
 	settings = options.duplicate();
 	history.clear();
 	events.clear();
@@ -90,7 +163,7 @@ void CardEngine::next_hand() {
 	game->next_hand();
 }
 
-int CardEngine::turn() const { return game ? game->turn() : -1; }
+int CardEngine::turn() const { return game ? local(game->turn()) : -1; }
 bool CardEngine::hand_over() const { return game && game->hand_over(); }
 bool CardEngine::match_over() const { return game && game->match_over(); }
 
@@ -114,16 +187,8 @@ bool CardEngine::play(const Dictionary &move) {
 
 Array CardEngine::take_events() {
 	Array out;
-	for (const nf::Event &e : events) {
-		Dictionary d;
-		d["type"] = EVENTS[int(e.type)];
-		d["player"] = e.player;
-		d["a"] = e.a;
-		d["b"] = e.b;
-		d["cards"] = ints(e.cards);
-		d["text"] = String::utf8(e.text.c_str());
-		out.push_back(d);
-	}
+	for (const nf::Event &e : events)
+		out.push_back(tell(e));
 	events.clear();
 	return out;
 }
@@ -135,42 +200,44 @@ Dictionary CardEngine::view() const {
 	nf::View v;
 	game->view(v);
 	d["phase"] = String::utf8(v.phase.c_str());
-	d["turn"] = v.turn;
-	d["dealer"] = v.dealer;
+	d["turn"] = local(v.turn);
+	d["dealer"] = local(v.dealer);
 	d["trump"] = v.trump;
 	d["contract"] = v.contract;
-	d["contract_player"] = v.contract_player;
+	d["contract_player"] = local(v.contract_player);
 	d["contract_text"] = String::utf8(v.contract_text.c_str());
-	d["alone"] = v.alone;
+	d["alone"] = local(v.alone);
 	d["hand_no"] = v.hand_no;
 	d["up_card"] = v.up_card;
 	d["stock"] = v.stock;
-	d["leader"] = v.leader;
+	d["leader"] = local(v.leader);
 	d["kept_points"] = v.kept_points;
 	d["turn_points"] = v.turn_points;
 	d["hand_over"] = v.hand_over;
 	d["match_over"] = v.match_over;
 	d["broken"] = v.broken;
-	d["winners"] = ints(v.winners);
-	d["scores"] = ints(v.scores);
-	d["hand_scores"] = ints(v.hand_scores);
-	d["bids"] = ints(v.bids);
-	d["tricks"] = ints(v.tricks);
-	d["bags"] = ints(v.bags);
-	d["buys_left"] = ints(v.buys_left);
-	d["team"] = ints(v.team);
+	d["winners"] = placed(v.winners);
+	d["scores"] = turned(v.scores);
+	d["hand_scores"] = turned(v.hand_scores);
+	d["bids"] = turned(v.bids);
+	d["tricks"] = turned(v.tricks);
+	d["bags"] = turned(v.bags);
+	d["buys_left"] = turned(v.buys_left);
+	for (int &t : v.team)
+		t = local_team(t);
+	d["team"] = turned(v.team);
 	d["discards"] = ints(v.discards);
 	d["nest"] = ints(v.nest);
 	d["dice"] = ints(v.dice);
 	d["dice_state"] = ints(v.dice_state);
 	Array hands;
-	for (const auto &h : v.hands)
-		hands.push_back(ints(h));
+	for (size_t i = 0; i < v.hands.size(); ++i)
+		hands.push_back(ints(v.hands[(i + size_t(home)) % v.hands.size()]));
 	d["hands"] = hands;
 	Array trick;
 	for (const auto &t : v.trick) {
 		Dictionary e;
-		e["player"] = t.first;
+		e["player"] = local(t.first);
 		e["card"] = t.second;
 		trick.push_back(e);
 	}
@@ -178,7 +245,7 @@ Dictionary CardEngine::view() const {
 	Array melds;
 	for (const auto &m : v.melds) {
 		Dictionary e;
-		e["owner"] = m.owner;
+		e["owner"] = local(m.owner);
 		e["run"] = m.run;
 		e["cards"] = ints(m.cards);
 		melds.push_back(e);
@@ -305,6 +372,36 @@ bool CardEngine::load_state(const Dictionary &state) {
 	return true;
 }
 
+bool CardEngine::load_seat(const PackedByteArray &state, int seat) {
+	if (!game || seat < 0 || seat >= seats)
+		return false;
+	join();
+	if (!game->restore(state.ptr(), size_t(state.size())))
+		return false;
+	home = seat;
+	events.clear();
+	return true;
+}
+
+Array CardEngine::read_events(const Array &raw) const {
+	Array out;
+	if (!game)
+		return out;
+	for (int64_t i = 0; i < raw.size(); ++i) {
+		const Dictionary d = raw[i];
+		const int type = d.get("t", -1);
+		const int player = d.get("p", -1);
+		if (type < 0 || type >= int(sizeof(EVENTS) / sizeof(EVENTS[0])) || player < -1 || player >= seats)
+			continue;
+		nf::Event e{ nf::Ev(type), player, d.get("a", 0), d.get("b", 0), {}, std::string(String(d.get("n", "")).utf8().get_data()) };
+		const Array cards = d.get("c", Array());
+		for (int64_t k = 0; k < cards.size(); ++k)
+			e.cards.push_back(cards[k]);
+		out.push_back(tell(e));
+	}
+	return out;
+}
+
 void CardEngine::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("setup", "kind", "players", "options"), &CardEngine::setup);
 	ClassDB::bind_method(D_METHOD("start", "seed"), &CardEngine::start);
@@ -324,6 +421,8 @@ void CardEngine::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("thought"), &CardEngine::thought);
 	ClassDB::bind_method(D_METHOD("save_state"), &CardEngine::save_state);
 	ClassDB::bind_method(D_METHOD("load_state", "state"), &CardEngine::load_state);
+	ClassDB::bind_method(D_METHOD("load_seat", "state", "seat"), &CardEngine::load_seat);
+	ClassDB::bind_method(D_METHOD("read_events", "raw"), &CardEngine::read_events);
 }
 
 }

@@ -29,6 +29,13 @@ iOS needs a Mac with Xcode 26. Without `IOS_TEAM_ID` the result is an unsigned `
 tools/build_ios.sh release
 ```
 
+The first build downloads the Opus source into `.tools` and checks its SHA-256. Voice tests:
+
+```
+tools/test_voice.sh
+.tools/bin/godot --headless --path game --script res://dev/voice_check.gd
+```
+
 ## Ray tracing
 
 Off, compute, or hardware where the GPU supports ray queries. Rays give soft lamp shadows, ambient occlusion and reflections. Tracing stops once the table is still and the image has settled.
@@ -39,6 +46,7 @@ Off, compute, or hardware where the GPU supports ray queries. Rays give soft lam
 - Materials: `smoked_walnut_veneer`, `velour_velvet`, `leather_red_03` and the `cowboy_town_saloon` environment, Poly Haven, CC0
 - Fonts: Bodoni Moda and Hanken Grotesk, SIL Open Font License 1.1, texts in `game/fonts`
 - Godot Engine and godot-cpp, MIT
+- Opus 1.6.1 voice codec, Xiph.Org Foundation and contributors, BSD 3-clause, text in `game/fonts/Opus-BSD.txt`
 - Rules researched from the sources listed in `docs/rules.md`
 
 Sounds, icons, number cards, card backs and covers were made for this project.

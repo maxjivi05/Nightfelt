@@ -7,6 +7,7 @@
 
 #include <godot_cpp/classes/ref_counted.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
+#include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/packed_int32_array.hpp>
 
 namespace godot {
@@ -35,6 +36,8 @@ public:
 	Dictionary thought();
 	Dictionary save_state() const;
 	bool load_state(const Dictionary &state);
+	bool load_seat(const PackedByteArray &state, int seat);
+	Array read_events(const Array &raw) const;
 
 protected:
 	static void _bind_methods();
@@ -45,6 +48,7 @@ private:
 	nf::Profiles profiles;
 	String kind;
 	int seats = 4;
+	int home = 0;
 	Dictionary settings;
 	int64_t seed = 0;
 	Array history;
@@ -56,6 +60,11 @@ private:
 	uint64_t think_count = 0;
 
 	void join();
+	int local(int player) const;
+	int local_team(int team) const;
+	PackedInt32Array turned(const std::vector<int> &v) const;
+	PackedInt32Array placed(const std::vector<int> &players) const;
+	Dictionary tell(const nf::Event &e) const;
 };
 
 }

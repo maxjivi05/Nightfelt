@@ -43,7 +43,7 @@ export default {
 			for (let i = 0; i < 3; ++i) {
 				const c = code(5);
 				const room = env.ROOM.get(env.ROOM.idFromName(c));
-				if (await room.open(c, user.who.card, String(wanted.kind), Number(wanted.seats), wanted.options ?? {})) return json({ code: c });
+				if (await room.open(c, user.who.card, String(wanted.kind), Number(wanted.seats), wanted.options ?? {}, wanted.limit)) return json({ code: c });
 			}
 			return json({ error: "options" }, 400);
 		}

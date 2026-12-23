@@ -19,6 +19,7 @@ var _play: Button
 var _resume: Button
 var _corner: HBoxContainer
 var _brand: Label
+var _friends: Button
 var _clock := 0.0
 var _leaving := false
 
@@ -42,6 +43,12 @@ func _ready() -> void:
 	_brand = Kit.label("Nightfelt", 76, Kit.IVORY, true, 560)
 	add_child(_brand)
 	_corner = Kit.row(18)
+	if Online.available():
+		_friends = Kit.icon_button("people", tr("Friends"))
+		_friends.pressed.connect(func(): Kit.open(FriendsSheet.new()))
+		_corner.add_child(_friends)
+		Online.changed.connect(_count)
+		_count()
 	for item in [["chart", tr("Record"), _stats], ["book", tr("How to play"), _rules], ["gear", tr("Settings"), func(): open_settings.emit()]]:
 		var b := Kit.icon_button(item[0], item[1])
 		b.pressed.connect(item[2])
@@ -59,7 +66,7 @@ func _ready() -> void:
 	r.alignment = BoxContainer.ALIGNMENT_CENTER
 	_panel.add_child(r)
 	_resume = Kit.button(tr("Resume"))
-	_resume.pressed.connect(func(): _go(func(): resumed.emit()))
+	_resume.pressed.connect(func(): vanish(func(): resumed.emit()))
 	r.add_child(_resume)
 	_play = Kit.button(tr("Play"), true)
 	_play.custom_minimum_size.x = 380
@@ -72,6 +79,10 @@ func _ready() -> void:
 	resized.connect(_layout)
 	_layout.call_deferred()
 	_name()
+
+
+func _count() -> void:
+	Kit.badge(_friends, Online.asks.size() + Online.invites.size())
 
 
 func _layout() -> void:
@@ -198,14 +209,23 @@ func _setup() -> void:
 	for o in info.options:
 		add.call(tr(o.label), o.values, options[o.key], func(v): options[o.key] = v)
 	var go := Kit.button(tr("Deal") if kind != "ten_thousand" else tr("Start"), true)
-	go.pressed.connect(func():
+	var keep := func():
 		for k in options:
 			options[k] = int(options[k])
 		Config.data.games[kind] = {"players": players[0], "options": options}
 		Config.save()
+	go.pressed.connect(func():
+		keep.call()
 		sheet.close()
-		_go(func(): chosen.emit(kind, players[0], options)))
+		vanish(func(): chosen.emit(kind, players[0], options)))
 	sheet.footer.add_child(go)
+	if Online.available():
+		var together := Kit.button(tr("Play with friends"))
+		together.pressed.connect(func():
+			keep.call()
+			sheet.close()
+			Kit.open(RoomSheet.new(kind, players[0], options)))
+		sheet.footer.add_child(together)
 
 
 func _rules() -> void:
@@ -252,7 +272,7 @@ func _stats() -> void:
 		sheet.body.add_child(Kit.paragraph(tr("Finish a game and your results will show up here."), 36))
 
 
-func _go(then: Callable) -> void:
+func vanish(then: Callable) -> void:
 	if _leaving:
 		return
 	_leaving = true

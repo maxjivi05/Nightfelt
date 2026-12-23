@@ -18,13 +18,13 @@ From the server: `me {me, quiet, friends[{id,nick,code,online}], asks, blocked, 
 
 ## Rooms
 
-`POST /v1/rooms {kind, seats, options}` returns `{code}`. Then `GET /v1/rooms/CODE` (WebSocket).
+`POST /v1/rooms {kind, seats, options, limit}` returns `{code}`. Then `GET /v1/rooms/CODE` (WebSocket).
 
 To the server: `sit {seat}`, `start`, `move {seq, type, a, cards}`, `next`, `back`, `chat {text}`, `react {r: 0-11}`, `voice {on}`, `mute {id, on}`, `hide {id, on}`, `remove {id}`, `report {id, reason}`, `leave`. Binary frames are voice packets, at most 1200 bytes and 20 a second.
 
 From the server:
 
-- `table {code, kind, seats, options, host, stage: lobby|play|between|over, ready, players[null | {id,nick,away,here,voice}], seat, due}`. A null player is a bot.
+- `table {code, kind, seats, options, limit, host, stage: lobby|play|between|over, ready, players[null | {id,nick,away,here,voice}], seat, due}`. A null player is a bot.
 - `steps {seq, steps[{e: events, s: base64 snapshot}], due}`, one step per move, in order.
 - `sync {seq, state}` after joining a running game or when a move was refused.
 - `chat {id, seat, text}`, `react {id, seat, r}`, `reported`.
@@ -33,7 +33,25 @@ From the server:
 
 Events are `{t, p, a, b, c, n}`: the index of the event type in `EVENTS`, player, a, b, cards, text. Close codes: 4001 connected elsewhere, 4002 account deleted, 4003 removed by the host. Text `ping` is answered with `pong` without waking the server.
 
-A turn lasts 60 seconds, 20 when the player has dropped. After that a bot plays for them until they move or send `back`. A table with nobody connected closes after 10 minutes.
+`limit` is the seconds allowed for a turn: 0 (off), 15, 30, 60, 90 or 120, and 60 when it is missing. Time is added for the deal and for moves the phone still has to show. The first turn a player misses is played for them. After a second in a row they are marked away and a bot plays until they move or send `back`. A player who has dropped gets 20 seconds, even with the timer off. With the timer off, the next hand starts only when everyone present is ready. A table with nobody connected closes after 10 minutes.
+
+## Voice
+
+A packet is one byte `0x50` plus flags (1 first of a phrase, 2 last), a two-byte little-endian sequence number, then up to three Opus frames of 20 ms, each after one byte of length. Mono, 48 kHz, 20 kbps with in-band error correction. Speech makes 16.7 packets a second and silence makes none. Only the last packet of a phrase may hold fewer than three frames.
+
+`Voice.attach(Online)` connects a table and `detach()` leaves it. Godot 4.8 records on Android with the default source and on iOS with a plain RemoteIO unit, so the platform's echo cancellation is not active. `EchoGuard` compares the microphone with what the game is playing and holds back sound that follows the speaker. Louder, unrelated sound still gets through.
+
+## App
+
+The server address is the project setting `nightfelt/online/server`. While it is empty the app shows nothing about online play. Debug builds accept `server=` and `account=` after `--`. `game/net/online.gd` holds the account, both sockets and the table; every seat it hands out is counted from the local player, who is always 0. `CardEngine.load_seat` turns snapshots and events the same way.
+
+With a local server on port 8801:
+
+```
+.tools/bin/godot --headless --path game -- server=http://127.0.0.1:8801 account=ada online=1
+```
+
+`online=1` plays a match of each game against other players and compares the screen with the engine and with another seat. `voice=1` checks voice, `idle=1` checks timeouts, invites, removal and account deletion, and `tour=1 out=shot.png` takes a picture of every screen.
 
 ## Push
 

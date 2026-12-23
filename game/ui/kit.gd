@@ -196,6 +196,85 @@ static func picture(texture: Texture2D, size: float, color := Color.WHITE) -> Te
 	return t
 
 
+static func field(hint: String, limit: int, text := "") -> LineEdit:
+	var f := LineEdit.new()
+	f.placeholder_text = hint
+	f.max_length = limit
+	f.text = text
+	f.custom_minimum_size = Vector2(150, 112)
+	f.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	f.context_menu_enabled = false
+	f.add_theme_font_override("font", font(false, 550))
+	f.add_theme_font_size_override("font_size", 40)
+	f.add_theme_color_override("font_color", IVORY)
+	f.add_theme_color_override("font_placeholder_color", Color(MUTED, 0.75))
+	f.add_theme_color_override("caret_color", BRASS)
+	f.add_theme_color_override("selection_color", Color(BRASS, 0.35))
+	f.add_theme_constant_override("caret_width", 4)
+	f.add_theme_stylebox_override("normal", box(Color(INK, 0.9), 28, Color(IVORY, 0.14), 2, Vector2(34, 16)))
+	f.add_theme_stylebox_override("focus", box(Color(INK, 0.9), 28, BRASS, 3, Vector2(34, 16)))
+	return f
+
+
+static func tint(b: Button, fill: Color, ink: Color) -> void:
+	for state in ["normal", "hover", "pressed"]:
+		var s: StyleBoxFlat = b.get_theme_stylebox(state)
+		s.bg_color = fill.lightened(0.07) if state == "hover" else (fill.darkened(0.14) if state == "pressed" else fill)
+	for c in ["icon_normal_color", "icon_hover_color", "icon_pressed_color", "icon_focus_color"]:
+		b.add_theme_color_override(c, ink)
+
+
+static func badge(b: Button, count: int) -> void:
+	var old := b.get_node_or_null("badge")
+	if old:
+		b.remove_child(old)
+		old.queue_free()
+	if count <= 0:
+		return
+	var l := label(str(mini(count, 99)), 26, INK, false, 700)
+	l.name = "badge"
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.add_theme_stylebox_override("normal", box(BRASS, 22, Color.TRANSPARENT, 0, Vector2(12, 3)))
+	l.custom_minimum_size.x = 42
+	l.position = Vector2(b.custom_minimum_size.x - 40, -6)
+	b.add_child(l)
+
+
+static func open(sheet: Control) -> void:
+	Engine.get_main_loop().get_first_node_in_group("stage").add_child(sheet)
+
+
+static func toast(text: String) -> void:
+	var tree: SceneTree = Engine.get_main_loop()
+	var top: Control = tree.get_first_node_in_group("top")
+	if text == "" or top == null:
+		return
+	for old in tree.get_nodes_in_group("toast"):
+		old.queue_free()
+	var b := PanelContainer.new()
+	b.add_to_group("toast")
+	b.add_theme_stylebox_override("panel", box(IVORY, 40, Color.TRANSPARENT, 0, Vector2(44, 22), 26))
+	var words := label(text, 36, INK, false, 600)
+	words.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var room := minf(1100.0, top.get_viewport_rect().size.x - 180.0)
+	if words.get_combined_minimum_size().x > room:
+		words.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		words.custom_minimum_size.x = room
+	b.add_child(words)
+	b.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top.add_child(b)
+	words.update_minimum_size()
+	b.reset_size()
+	var v := top.get_viewport_rect().size
+	b.position = Vector2((v.x - b.size.x) * 0.5, v.y * 0.40)
+	b.modulate.a = 0.0
+	var t := b.create_tween()
+	t.tween_property(b, "modulate:a", 1.0, 0.15)
+	t.tween_interval(maxf(1.7, text.length() * 0.09))
+	t.tween_property(b, "modulate:a", 0.0, 0.3)
+	t.tween_callback(b.queue_free)
+
+
 static func safe_margins(view: Vector2) -> Vector4:
 	var screen := Vector2(DisplayServer.window_get_size())
 	if not (OS.has_feature("mobile")) or screen.x <= 0:

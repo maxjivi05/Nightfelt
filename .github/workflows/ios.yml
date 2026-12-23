@@ -18,8 +18,9 @@ jobs:
         with:
           path: |
             .tools/godot-cpp
+            .tools/opus-1.6.1
             ~/godot-download
-          key: ios-${{ env.GODOT_VERSION }}-${{ env.GODOT_CPP_COMMIT }}
+          key: ios-${{ env.GODOT_VERSION }}-${{ env.GODOT_CPP_COMMIT }}-${{ hashFiles('tools/fetch_opus.sh') }}
       - name: Tools
         run: |
           pipx install scons
@@ -37,6 +38,8 @@ jobs:
           mkdir -p "$templates"
           unzip -qj ~/godot-download/Godot_v${GODOT_VERSION}_export_templates.tpz templates/ios.zip templates/version.txt -d "$templates"
           echo "GODOT=$PWD/.tools/app/Godot.app/Contents/MacOS/Godot" >> "$GITHUB_ENV"
+      - name: Voice codec source
+        run: tools/fetch_opus.sh
       - name: Build
         run: tools/build_ios.sh release
       - uses: actions/upload-artifact@v4

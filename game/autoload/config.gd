@@ -24,8 +24,9 @@ const FELTS := {
 const DEFAULTS := {
 	"graphics": {"preset": "balanced", "render_scale": 0.85, "msaa": 1, "textures": 0, "filtering": 4, "shadows": 2, "reflections": 1, "bloom": 1, "ray_tracing": 0, "rt_quality": 1, "fps": 60, "show_fps": 0},
 	"table": {"felt": "midnight", "back": 0},
-	"play": {"level": 2, "speed": 1, "one_tap": 0, "hints": 1, "sound": 0.8, "haptics": 1},
+	"play": {"level": 2, "speed": 1, "one_tap": 0, "hints": 1, "sound": 0.8, "haptics": 1, "clock": 0, "room_clock": 60},
 	"games": {},
+	"hands": {},
 	"stats": {},
 }
 
@@ -66,6 +67,20 @@ func put(section: String, key: String, value) -> void:
 		data.graphics.preset = "custom"
 	save()
 	changed.emit(section)
+
+
+func hand_order(kind: String) -> Dictionary:
+	var out := {"by": "rank" if kind == "shanghai" else "suit", "high_first": 1, "trump_first": 1, "suits": [0, 1, 2, 3] if kind == "blackbird" else [2, 3, 0, 1]}
+	out.merge(data.hands.get(kind, {}), true)
+	return out
+
+
+func put_hand(kind: String, key: String, value) -> void:
+	if not data.hands.has(kind):
+		data.hands[kind] = {}
+	data.hands[kind][key] = value
+	save()
+	changed.emit("hands")
 
 
 func apply_preset(name: String) -> void:

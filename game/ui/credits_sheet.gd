@@ -2,8 +2,9 @@ class_name CreditsSheet
 extends Sheet
 
 const PARTS := [
-	["Court cards", "Drawn from the English pattern court figures by Dmitry Fomin, released to the public domain (CC0). Recoloured and gilded for this deck. Every other card, cover and icon was made for Nightfelt."],
+	["Court cards", "Drawn from the English pattern court figures by Dmitry Fomin, released to the public domain (CC0). Recolored and gilded for this deck. Every other card, cover and icon was made for Nightfelt."],
 	["Materials and light", "Walnut, velvet, leather and the room lighting are based on Poly Haven scans, released under CC0."],
+	["Voice", "Voice chat uses the Opus codec by the Xiph.Org Foundation and contributors, under the BSD licence."],
 	["Type", "Bodoni Moda by the Bodoni Moda Project Authors and Hanken Grotesk by the Hanken Grotesk Project Authors, both under the SIL Open Font License 1.1."],
 	["Engine", "Built with Godot Engine and godot-cpp, under the MIT licence."]]
 
@@ -23,7 +24,7 @@ func _init() -> void:
 
 
 func _licences() -> void:
-	for file in ["BodoniModa-OFL.txt", "HankenGrotesk-OFL.txt"]:
+	for file in ["BodoniModa-OFL.txt", "HankenGrotesk-OFL.txt", "Opus-BSD.txt"]:
 		body.add_child(Kit.paragraph(FileAccess.get_file_as_string("res://fonts/" + file), 24))
 	body.add_child(Kit.paragraph(Engine.get_license_text(), 24))
 	for part in Engine.get_copyright_info():

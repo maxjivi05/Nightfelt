@@ -14,6 +14,7 @@ var body: MeshInstance3D
 var home := Transform3D.IDENTITY
 var in_hand := false
 var _tween: Tween
+var _light: Tween
 
 
 static func mesh() -> ArrayMesh:
@@ -109,8 +110,15 @@ func set_cover(at: float) -> void:
 
 
 func set_held(value: bool) -> void:
+	if value != in_hand:
+		if _light and _light.is_valid():
+			_light.kill()
+		if value and is_inside_tree():
+			_light = create_tween()
+			_light.tween_method(func(v: float): body.set_instance_shader_parameter("boost", v), 0.0, 1.0, 0.4).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
+		else:
+			body.set_instance_shader_parameter("boost", 1.0 if value else 0.0)
 	in_hand = value
-	body.set_instance_shader_parameter("boost", 1.0 if value else 0.0)
 	body.layers = 2 if value else 1
 	body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if value else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 

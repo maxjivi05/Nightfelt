@@ -6,14 +6,14 @@ const COVER_LAYER := {"blackbird": 0, "spades": 1, "hearts": 2, "euchre": 3, "ru
 
 const INFO := {
 	"blackbird": {
-		"title": "Blackbird", "line": "Bid for the nest, name the colour, fear the bird", "players": [4], "teams": true,
+		"title": "Blackbird", "line": "Bid for the nest, name the color, fear the bird", "players": [4], "teams": true,
 		"options": [
 			{"key": "ruleset", "label": "Deck", "values": [["41 cards", 0], ["45 cards, 1s high", 1], ["Full 57", 2]]},
 			{"key": "target", "label": "Play to", "values": [["200", 200], ["300", 300], ["500", 500]], "default": 300}],
 		"rules": [
-			["The deck", "Four colours numbered up to 14, plus one Blackbird. The standard game leaves out 1 to 4. Fives are worth 5 points, tens and fourteens 10, and the Blackbird 20, for 120 points in all."],
-			["Bidding", "You and the player across from you are partners. Bids start at 70 and rise in fives. Once you pass you are out. The highest bidder picks up the five-card nest, puts five cards back and names the trump colour. If nobody bids, the dealer takes it for 70."],
-			["Play", "The player left of the dealer leads. Follow the colour that was led if you can. The Blackbird is the highest trump and may be played at any time."],
+			["The deck", "Four colors numbered up to 14, plus one Blackbird. The standard game leaves out 1 to 4. Fives are worth 5 points, tens and fourteens 10, and the Blackbird 20, for 120 points in all."],
+			["Bidding", "You and the player across from you are partners. Bids start at 70 and rise in fives. Once you pass you are out. The highest bidder picks up the five-card nest, puts five cards back and names the trump color. If nobody bids, the dealer takes it for 70."],
+			["Play", "The player left of the dealer leads. Follow the color that was led if you can. The Blackbird is the highest trump and may be played at any time."],
 			["Scoring", "The side that takes the last trick also takes the points in the nest. Make your bid and you score everything you captured. Fall short and you lose the amount of the bid. The other side always keeps its points."]]},
 	"spades": {
 		"title": "Spades", "line": "Call your tricks, then take exactly that many", "players": [4], "teams": true,
@@ -43,7 +43,7 @@ const INFO := {
 			{"key": "target", "label": "Play to", "values": [["5", 5], ["10", 10], ["15", 15]], "default": 10},
 			{"key": "stick_dealer", "label": "Stick the dealer", "values": [["On", 1], ["Off", 0]]}],
 		"rules": [
-			["The deck", "Nines through aces, five cards each. In the trump suit the jack is highest, and the other jack of the same colour becomes the second highest trump."],
+			["The deck", "Nines through aces, five cards each. In the trump suit the jack is highest, and the other jack of the same color becomes the second highest trump."],
 			["Making trump", "One card is turned up. Each player may order it into the dealer's hand, making that suit trump, or pass. If everyone passes, each player may name another suit. With stick the dealer on, the dealer must choose."],
 			["Going alone", "Whoever makes trump may play without a partner for a bigger reward."],
 			["Scoring", "Three or four tricks score 1, all five score 2, and all five alone score 4. If the makers take fewer than three, the other side scores 2."]]},
@@ -111,6 +111,51 @@ static func rank(kind: String, id: int) -> int:
 		var n := id % 14 + 1
 		return 30 if id == 56 else (15 if n == 1 else n)
 	return 20 if id % 54 >= 52 else (id % 54) % 13 + 2
+
+
+static func clocks() -> Array:
+	return [["Off", 0], ["15 s", 15], ["30 s", 30], ["60 s", 60], ["90 s", 90], ["2 min", 120]]
+
+
+static func has_trump(kind: String) -> bool:
+	return kind in ["blackbird", "spades", "euchre"]
+
+
+static func arrange(kind: String, ids: Array, trump: int, want: Dictionary) -> Array:
+	if kind == "spades":
+		trump = 3
+	var down: bool = int(want.high_first) == 1
+	var lead: bool = int(want.trump_first) == 1 and trump >= 0 and trump < 4
+	var suits: Array = want.suits.map(func(s): return int(s))
+	var keys := {}
+	for id in ids:
+		var s := suit(kind, id)
+		var r := rank(kind, id)
+		if kind == "rummy" and r == 14:
+			r = 1
+		if kind == "euchre" and trump >= 0 and r == 11 and s in [trump, 3 - trump]:
+			r = 16 if s == trump else 15
+			s = trump
+		var place := suits.find(s) + 1
+		if s == 4:
+			place = -1 if down else 9
+		elif lead and s == trump:
+			place = 0
+		keys[id] = [place, -r if down else r]
+	var by_rank: bool = want.by == "rank"
+	var out := ids.duplicate()
+	out.sort_custom(func(a, b):
+		var x: Array = keys[a]
+		var y: Array = keys[b]
+		if by_rank and lead and (x[0] == 0) != (y[0] == 0) and x[0] >= 0 and y[0] >= 0:
+			return x[0] == 0
+		var first := 1 if by_rank else 0
+		if x[first] != y[first]:
+			return x[first] < y[first]
+		if x[1 - first] != y[1 - first]:
+			return x[1 - first] < y[1 - first]
+		return a < b)
+	return out
 
 
 static func suit_icon(kind: String, s: int) -> Texture2D:
