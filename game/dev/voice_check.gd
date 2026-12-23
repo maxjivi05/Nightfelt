@@ -57,8 +57,102 @@ func _tone(speech: bool) -> AudioStreamWAV:
 	return wav
 
 
+func _sound(path: String) -> PackedVector2Array:
+	var stream: AudioStream = load(path)
+	var playback := stream.instantiate_playback()
+	playback.start()
+	return playback.mix_audio(AudioServer.get_mix_rate() / 48000.0, int(stream.get_length() * 48000))
+
+
+func _mixed(seconds: float, sounds: Array, gap: float, level: float) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	out.resize(int(seconds * 48000))
+	var at := 24000
+	var k := 0
+	while at < out.size():
+		var x: PackedVector2Array = sounds[k % sounds.size()]
+		for i in mini(x.size(), out.size() - at):
+			out[at + i] += x[i] * level
+		at += int(gap * 48000)
+		k += 1
+	return out
+
+
+func _level(x: PackedVector2Array) -> float:
+	var sum := 0.0
+	for v in x:
+		sum += v.x * v.x
+	return sqrt(sum / maxi(1, x.size()))
+
+
+func _over(a: PackedVector2Array, b: PackedVector2Array, level: float, late := 0) -> PackedVector2Array:
+	var out := a.duplicate()
+	for i in range(late, mini(a.size(), b.size() + late)):
+		out[i] += b[i - late] * level
+	return out
+
+
+func _sent(mic: PackedVector2Array, far: PackedVector2Array, wary := false) -> int:
+	var codec := VoiceCodec.new()
+	codec.set_rate(48000)
+	codec.set_wary(wary)
+	var count := 0
+	for at in range(0, mic.size() - 959, 960):
+		codec.feed(mic.slice(at, at + 960), far.slice(at, at + 960))
+		count += codec.take_packets().size()
+	return count
+
+
+func _table() -> void:
+	var plan: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://dev/sounds.json")).sounds
+	var events: Dictionary = root.get_node("Sound").EVENTS
+	var hush := PackedVector2Array()
+	hush.resize(8 * 48000)
+	var heard := {}
+	var loose := {}
+	for event in plan:
+		var x := range(int(plan[event].count)).map(func(i): return _sound("res://sounds/%s_%d.wav" % [event, i]))
+		var mic := _mixed(8.0, x, 0.25 if event != "deal" else 0.06, 1.0)
+		var count := _sent(mic, hush, events[event][0] == "Effects")
+		if events[event][0] == "Effects":
+			loose[event] = count
+		else:
+			heard[event] = [count, _sent(_over(hush, mic, 0.3, 8000), mic)]
+	print("packets in 8 s from the effects, speaker at full: ", loose)
+	print("packets in 8 s from the interface, without and with the guard: ", heard)
+	_expect(loose.values().all(func(v): return v == 0), "cards and dice alone never open the microphone")
+	var guarded := 0
+	for v in heard.values():
+		guarded += v[1]
+	_expect(guarded < heard.size() * 4, "the guard holds back the chimes")
+	var fire := _sound("res://sounds/fire.ogg").slice(0, 40 * 48000)
+	_expect(_sent(fire, fire.duplicate()) == 0, "ambience alone sends nothing")
+	var tone := _tone(true)
+	tone.loop_mode = AudioStreamWAV.LOOP_DISABLED
+	var voice := tone.instantiate_playback()
+	voice.start()
+	var said := PackedVector2Array()
+	var words := voice.mix_audio(1.0, 3 * 44100)
+	for level in [0.12, 0.2, 0.4]:
+		said = _over(hush, words, level, 2 * 48000)
+		said = _over(said, words, level, 5 * 48000)
+		var deals := range(8).map(func(i): return _sound("res://sounds/deal_%d.wav" % i))
+		var deal := _mixed(8.0, deals, 0.06, 1.0)
+		var room := _over(said, deal, 0.3, 8000)
+		var alone := _sent(said, hush)
+		var before := _sent(room, deal)
+		var now := _sent(room, hush, true)
+		print("talking at %.3f over cards at %.3f: %d packets, %d if the guard hears the cards, %d in a quiet room" % [_level(words) * level, _level(deal) * 0.3, now, before, alone])
+		if level > 0.15:
+			_expect(now >= alone * 0.9 and now >= before, "a voice gets through during the deal")
+		var warm := _sent(_over(said, fire, 1.0), hush)
+		_expect(warm >= alone * 0.9, "a voice gets through over the ambience (%d packets)" % warm)
+
+
 func _run() -> void:
+	_table()
 	var buses := AudioServer.bus_count
+	var listening := AudioServer.get_bus_effect_count(AudioServer.get_bus_index(Voice.HEARD))
 	var link := Link.new()
 	var voice := Voice.new()
 	root.add_child(voice)
@@ -103,7 +197,8 @@ func _run() -> void:
 
 	var ear := AudioEffectCapture.new()
 	ear.buffer_length = 5.0
-	AudioServer.add_bus_effect(0, ear)
+	var voices := AudioServer.get_bus_index(Voice.OUTPUT)
+	AudioServer.add_bus_effect(voices, ear)
 	events.clear()
 	var began := Time.get_ticks_msec()
 	var skips := 0
@@ -171,7 +266,7 @@ func _run() -> void:
 	_expect(not voice.is_live() and not voice.on and link.states[-1] == false, "leaving the table closes everything")
 	voice.queue_free()
 	await _wait(0.3)
-	_expect(AudioServer.bus_count == buses and AudioServer.get_bus_effect_count(0) == 1, "audio buses are left as they were")
+	_expect(AudioServer.bus_count == buses and AudioServer.get_bus_effect_count(voices) == 1 and AudioServer.get_bus_effect_count(AudioServer.get_bus_index(Voice.HEARD)) == listening, "audio buses are left as they were")
 
 	var refusals := []
 	var real := Voice.new()

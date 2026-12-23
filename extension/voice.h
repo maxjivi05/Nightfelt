@@ -13,6 +13,7 @@ class VoiceCodec : public RefCounted {
 
 public:
 	void set_rate(int rate);
+	void set_wary(bool value);
 	void feed(const PackedVector2Array &mic, const PackedVector2Array &speaker);
 	void finish();
 	void reset();

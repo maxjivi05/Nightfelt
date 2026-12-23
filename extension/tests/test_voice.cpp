@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 #include <random>
+#include <tuple>
 
 using namespace nf;
 using Sound = std::vector<float>;
@@ -356,6 +357,49 @@ static void echo() {
 	}
 }
 
+static Sound thuds(double seconds, int rate, double gap, double tone, float level) {
+	Sound out(size_t(seconds * rate), 0.0f);
+	std::mt19937 rng(5);
+	std::normal_distribution<double> noise(0, 1);
+	for (double at = 0.5; at < seconds; at += gap * (0.9 + (rng() % 20) * 0.01)) {
+		const double f = 110 + rng() % 240;
+		for (size_t i = 0; i < size_t(rate * 0.12); ++i) {
+			const size_t to = size_t(at * rate) + i;
+			const double t = double(i) / rate;
+			if (to < out.size())
+				out[to] += float(level * (tone * std::sin(TAU * f * t) * std::exp(-t / 0.018) + 0.5 * noise(rng) * std::exp(-t / 0.006)));
+		}
+	}
+	return out;
+}
+
+static void table() {
+	const int rate = 48000;
+	const Sound room = hiss(20, rate, 0.0005f, 3);
+	for (const auto &[what, gap, tone] : { std::tuple{ "cards", 0.06, 0.08 }, std::tuple{ "dice", 0.25, 1.0 } }) {
+		const Sound taps = add(room, thuds(20, rate, gap, tone, 0.3f));
+		VoiceSender wary, plain;
+		wary.set_wary(true);
+		const size_t with = send(wary, taps, nullptr, rate).size();
+		const size_t without = send(plain, taps, nullptr, rate).size();
+		std::printf("%s every %.0f ms: %zu packets when wary, %zu otherwise\n", what, gap * 1000, with, without);
+		expect(with == 0, "table sounds do not open the microphone");
+		for (float loudness : { 0.02f, 0.1f }) {
+			const Sound voice = join(join(Sound(size_t(rate) * 3, 0.0f), speech(6, rate, loudness, 71, 120)), Sound(size_t(rate) * 11, 0.0f));
+			VoiceSender s;
+			s.set_wary(true);
+			const auto packets = send(s, add(add(room, thuds(20, rate, gap, tone, 0.1f)), voice), nullptr, rate);
+			size_t during = 0, after = 0;
+			for (const Timed &p : packets) {
+				during += p.at > 3 && p.at < 9.5;
+				after += p.at > 10.5;
+			}
+			std::printf("talking at %.2f over them: %zu of about 100 packets sent, %zu afterwards\n", double(loudness), during, after);
+			expect(during > 85 && after == 0, "own voice gets through and the microphone closes again");
+		}
+	}
+}
+
 static void hostile() {
 	const Sound voice = speech(6, VOICE_RATE, 0.1f, 51, 150);
 	VoiceSender s;
@@ -451,6 +495,7 @@ int main() {
 	quality();
 	network();
 	echo();
+	table();
 	hostile();
 	restarts();
 	std::printf(failures ? "%d FAILED\n" : "voice: all passed\n", failures);

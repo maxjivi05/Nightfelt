@@ -72,6 +72,7 @@ public:
 	void feed(const float *mic, const float *far, size_t count);
 	void finish();
 	void reset();
+	void set_wary(bool value) { wary = value; }
 	bool speaking() const { return open; }
 	float level() const { return loudness; }
 	float echo() const { return guard.coupling(); }
@@ -83,7 +84,7 @@ private:
 	std::vector<float> mic_line, far_line;
 	NoiseFloor noise;
 	EchoGuard guard;
-	std::array<VoiceFrame, 3> lead{};
+	std::array<VoiceFrame, 8> lead{};
 	size_t lead_count = 0;
 	float x1 = 0, x2 = 0, y1 = 0, y2 = 0;
 	float loudness = 0;
@@ -92,6 +93,9 @@ private:
 	float applied = 1;
 	int onset = 0;
 	int hold = 0;
+	int voiced = 0;
+	int unvoiced = 0;
+	bool wary = false;
 	bool open = false;
 	bool first = false;
 	uint16_t sequence;

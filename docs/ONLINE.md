@@ -43,7 +43,9 @@ A person can be reported once per table by the same player, and a player can fil
 
 A packet is one byte `0x50` plus flags (1 first of a phrase, 2 last), a two-byte little-endian sequence number, then up to three Opus frames of 20 ms, each after one byte of length. Mono, 48 kHz, 20 kbps with in-band error correction. Speech makes 16.7 packets a second and silence makes none. Only the last packet of a phrase may hold fewer than three frames.
 
-`Voice.attach(Online)` connects a table and `detach()` leaves it. Godot 4.8 records on Android with the default source and on iOS with a plain RemoteIO unit, so the platform's echo cancellation is not active. `EchoGuard` compares the microphone with what the game is playing and holds back sound that follows the speaker. Louder, unrelated sound still gets through.
+`Voice.attach(Online)` connects a table and `detach()` leaves it. Godot 4.8 records on Android with the default source and on iOS with a plain RemoteIO unit, so the platform's echo cancellation is not active. `EchoGuard` compares the microphone with the `Heard` bus, which carries the other players and the interface chimes, and holds back sound that follows the speaker. Louder, unrelated sound still gets through.
+
+Cards, dice and ambience are not on that bus, because a guard that hears the deal also silences the person talking over it. While they are audible the microphone opens only for sound that stays voiced for 120 ms, which speech does and a card or a die does not, and closes half a second after the last such sound. Effects drop by 7 dB and ambience by 12 dB while anybody talks.
 
 ## App
 
