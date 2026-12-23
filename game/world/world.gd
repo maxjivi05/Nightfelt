@@ -4,6 +4,7 @@ extends Node3D
 signal framed
 
 const LAMP_DIR := Vector3(-0.42, 0.86, -0.36)
+const RIM := 0.77
 const FOV := 30.0
 
 var camera: Camera3D
@@ -188,6 +189,8 @@ func frame(view: Vector2, table_only := false) -> void:
 	for m in materials:
 		m.set_shader_parameter("pool", Vector4(0, 0.0, half.x * 0.92, half.y * 0.98))
 	floor_material.set_shader_parameter("pool_floor", 0.03)
+	floor_material.set_shader_parameter("above", Vector4(half.x + RIM, half.y + RIM, corner + RIM, 1.0))
+	floor_material.set_shader_parameter("lamp_way", LAMP_DIR.normalized())
 	felt.set_shader_parameter("inlay", Vector4(half.x - 0.42, half.y - 0.42, corner - 0.36, 1.0))
 	var pitch := deg_to_rad(66.0 if portrait else 58.0)
 	var vertical := tan(deg_to_rad(FOV) * 0.5)

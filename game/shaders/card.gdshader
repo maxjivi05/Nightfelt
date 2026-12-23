@@ -58,6 +58,11 @@ void fragment() {
 		float rim = smoothstep(card_size.x * 0.5 - 0.007, card_size.x * 0.5, abs(local.x));
 		ALBEDO *= 1.0 - clamp(shade + rim * 0.22, 0.0, 0.75);
 	}
+	if (boost < 0.5 && side > 0.75) {
+		vec2 brink = card_size * 0.5 - abs(local);
+		float line = max(fwidth(local.x), fwidth(local.y));
+		ALBEDO *= 1.0 - 0.38 * (1.0 - smoothstep(0.004, 0.004 + line * 1.5, min(brink.x, brink.y)));
+	}
 	METALLIC = foil * 0.92;
 	ROUGHNESS = mix(0.5, 0.27, foil);
 	SPECULAR = 0.5;

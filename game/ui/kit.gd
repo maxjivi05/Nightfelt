@@ -13,14 +13,14 @@ const GOOD := Color("79cfa0")
 static var _fonts := {}
 
 
-static func font(display := false, weight := 500) -> Font:
-	var key := "%s%d" % [display, weight]
+static func font(display := false, weight := 500, optical := 28) -> Font:
+	var key := "%s%d-%d" % [display, weight, optical]
 	if not _fonts.has(key):
 		var f := FontVariation.new()
 		f.base_font = load("res://fonts/BodoniModa.ttf" if display else "res://fonts/HankenGrotesk.ttf")
 		var axes := {TextServerManager.get_primary_interface().name_to_tag("wght"): weight}
 		if display:
-			axes[TextServerManager.get_primary_interface().name_to_tag("opsz")] = 28
+			axes[TextServerManager.get_primary_interface().name_to_tag("opsz")] = optical
 		f.variation_opentype = axes
 		if not display:
 			f.opentype_features = {TextServerManager.get_primary_interface().name_to_tag("tnum"): 1}

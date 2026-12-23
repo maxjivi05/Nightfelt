@@ -33,7 +33,6 @@ layout(set = 0, binding = 7) uniform accelerationStructureEXT scene;
 
 const float FAR = 1e9;
 const float GROUND = -3.2;
-const float RIM = 0.77;
 
 float ign(vec2 p) {
 	return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
@@ -291,7 +290,7 @@ Surface primary(vec3 o, vec3 d) {
 			float a = top;
 			float z = top;
 			bool struck = false;
-			for (int i = 0; i < 16 && !struck; ++i) {
+			for (int i = 0; i < 7 && !struck; ++i) {
 				a = z;
 				z += step_t;
 				vec3 p = o + d * z;
@@ -362,17 +361,15 @@ void main() {
 	float open = 0.0;
 	int rays = P.counts.z;
 	bool ground = s.box == -2;
-	for (int i = 0; i < rays; ++i) {
+	if (ground) {
+		lit = float(rays);
+		open = float(rays);
+	}
+	for (int i = 0; i < rays && !ground; ++i) {
 		vec2 r = rand2(px, i);
 		float a = r.x * 6.2831853;
 		float q = sqrt(r.y) * P.lamp.w;
 		vec3 l = normalize(P.lamp.xyz + lf[0] * cos(a) * q + lf[1] * sin(a) * q);
-		if (ground) {
-			if (edge_offset(from.xz - l.xz * from.y / l.y) > RIM)
-				lit += 1.0;
-			open += 1.0;
-			continue;
-		}
 		if (dot(l, s.n) > 0.0 && !any_box(from, l, 12.0, s.box) && !rail_blocks(from, l))
 			lit += 1.0;
 		vec2 u = rand2(px, i + 31);

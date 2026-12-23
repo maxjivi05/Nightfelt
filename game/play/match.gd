@@ -506,7 +506,7 @@ func _trick_spot(seat: int, order: int, id: int) -> Transform3D:
 	var side := seat_side(seat)
 	var k := 1.42 if world.portrait else 1.32
 	var jitter := fmod(id * 0.37, 1.0) - 0.5
-	var at := Vector3(side.x * 0.62 * k * 0.72, 0.012 + order * 0.008, side.y * 0.62 * k * 0.66 - 0.05)
+	var at := Vector3(side.x * 0.62 * k * 0.72, 0.012 + order * 0.008, side.y * 0.62 * k * 0.73 - 0.05)
 	return Transform3D(Basis(Vector3.UP, jitter * 0.22 - side.x * 0.06).scaled(Vector3.ONE * k), at)
 
 
