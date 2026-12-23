@@ -22,6 +22,14 @@ func _shot(tag := "") -> void:
 
 func run() -> void:
 	seed(3)
+	if args.has("phone"):
+		var check: Node = load("res://dev/phone.gd").new()
+		check.set("main", main)
+		check.set("args", args)
+		add_child(check)
+		await check.call("run")
+		get_tree().quit()
+		return
 	if args.has("level"):
 		Config.data.play.level = int(args.level)
 	if args.has("speed"):
