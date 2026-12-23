@@ -64,9 +64,11 @@ func _show(tag: String) -> void:
 
 func _turn(landscape: bool) -> void:
 	if not OS.has_feature("mobile"):
-		var size := get_window().size
+		var parts := str(args.get("size", "%dx%d" % [get_window().size.x, get_window().size.y])).split("x")
+		var size := Vector2i(int(parts[0]), int(parts[1]))
 		var long := maxi(size.x, size.y)
 		var short := mini(size.x, size.y)
+		get_window().min_size = Vector2i.ZERO
 		get_window().size = Vector2i(long, short) if landscape else Vector2i(short, long)
 	else:
 		DisplayServer.screen_set_orientation(DisplayServer.SCREEN_LANDSCAPE if landscape else DisplayServer.SCREEN_PORTRAIT)
@@ -154,6 +156,8 @@ func _sound() -> void:
 			_fault("the mixer stopped")
 		if on:
 			AudioServer.set_input_device_active(false)
+			if not VoiceCodec.use_voice_session(false) or not VoiceCodec.use_voice_session(true):
+				_fault("the audio session refused a quick change")
 	AudioServer.remove_bus_effect(0, AudioServer.get_bus_effect_count(0) - 1)
 
 
