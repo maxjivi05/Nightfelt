@@ -452,6 +452,9 @@ func place(time := 0.34, only: Array = [], lift := 0.0, stagger := 0.0) -> void:
 			var c := _node(id)
 			c.visible = true
 			if seat == ME:
+				var metric := hand_metrics(ids.size())
+				var last: bool = i == ids.size() - 1 or i % int(metric.per_row) == int(metric.per_row) - 1
+				c.set_cover(9.0 if last or ids[i] in selected and ids[i + 1] not in selected else (metric.step / metric.width - 0.5) * Card3D.SIZE.x)
 				if id == _pressed_card and _dragging:
 					continue
 				var s := _hand_spot(i, ids.size(), id in selected)
@@ -1113,7 +1116,7 @@ func lay_off_target(id: int) -> int:
 
 
 func _dice_home(slot: int) -> Vector3:
-	return Vector3((slot - 2.5) * 0.42, 0, world.half.y * (0.42 if world.portrait else 0.34))
+	return Vector3((slot - 2.5) * 0.74, 0, world.half.y * (0.46 if world.portrait else 0.46))
 
 
 func _make_dice() -> void:
@@ -1155,14 +1158,14 @@ func _dice_event(e: Dictionary) -> void:
 			for tries in 400:
 				if spots.size() >= e.cards.size():
 					break
-				var s := Vector3(_rng.randf_range(-1.15, 1.15), 0, _rng.randf_range(-0.95, 0.45))
+				var s := Vector3(_rng.randf_range(-1.8, 1.8), 0, _rng.randf_range(-1.7, 0.6)) if world.portrait else Vector3(_rng.randf_range(-2.4, 2.4), 0, _rng.randf_range(-1.35, 0.2))
 				var clear := true
 				for o in spots:
-					clear = clear and o.distance_to(s) > 0.44
+					clear = clear and o.distance_to(s) > 0.84
 				if clear:
 					spots.append(s)
 			while spots.size() < e.cards.size():
-				spots.append(Vector3(-1.2 + spots.size() * 0.48, 0, -0.2))
+				spots.append(Vector3(-1.9 + spots.size() * 0.76, 0, -0.4))
 			for i in 6:
 				if not (int(e.b) & (1 << i)):
 					continue
@@ -1206,7 +1209,7 @@ func _tap_die(point: Vector2) -> void:
 	if not human or view.phase == "roll":
 		return
 	var best := -1
-	var near := 78.0
+	var near := 110.0
 	for i in 6:
 		if int(view.dice_state[i]) == 2:
 			continue

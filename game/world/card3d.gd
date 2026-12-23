@@ -104,6 +104,10 @@ func set_dim(value: float) -> void:
 	body.set_instance_shader_parameter("dim", value)
 
 
+func set_cover(at: float) -> void:
+	body.set_instance_shader_parameter("cover_at", at)
+
+
 func set_held(value: bool) -> void:
 	in_hand = value
 	body.set_instance_shader_parameter("boost", 1.0 if value else 0.0)

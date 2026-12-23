@@ -1,7 +1,7 @@
 class_name Dice3D
 extends Node3D
 
-const SIZE := 0.24
+const SIZE := 0.46
 
 static var _mesh: ArrayMesh
 static var _material: ShaderMaterial
@@ -114,7 +114,7 @@ func throw(from: Vector3, at: Vector3, face: int, turn: float, time: float, rng:
 	var spins := rng.randf_range(2.2, 3.4) * TAU
 	var wobble := Vector3(rng.randf_range(-1, 1), rng.randf_range(-0.6, 0.6), rng.randf_range(-1, 1)).normalized()
 	var hops := [0.0, 0.42, 0.70, 0.88, 1.0]
-	var heights := [0.9, 0.34, 0.12, 0.03]
+	var heights := [0.9, 0.42, 0.16, 0.04]
 	var landed := [0]
 	_tween = create_tween()
 	_tween.tween_method(func(t: float):

@@ -195,7 +195,7 @@ func _draw() -> void:
 		var b := inv.basis
 		var o := inv.origin
 		var f := PackedFloat32Array([b.x.x, b.y.x, b.z.x, o.x, b.x.y, b.y.y, b.z.y, o.y, b.x.z, b.y.z, b.z.z, o.z,
-			size.x, size.y, size.z, 0.03 if die else 0.042, x.origin.x, x.origin.y, x.origin.z, size.length_squared() * scale_by * scale_by])
+			size.x, size.y, size.z, 0.05 if die else 0.042, x.origin.x, x.origin.y, x.origin.z, size.length_squared() * scale_by * scale_by])
 		boxes.append_array(f.to_byte_array())
 		boxes.append_array(PackedInt32Array([0 if die else node.face, 0 if die else node.back, 1 if die else 0, 0 if die else node.deck]).to_byte_array())
 		if mode == HARDWARE:

@@ -3,21 +3,19 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://bbll313oqny3c"
-path.bptc="res://.godot/imported/room.hdr-83fa525c10895e93562baf514c7b8f54.bptc.ctex"
-path.astc="res://.godot/imported/room.hdr-83fa525c10895e93562baf514c7b8f54.astc.ctex"
+path="res://.godot/imported/room.hdr-83fa525c10895e93562baf514c7b8f54.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc", "etc2_astc"],
-"vram_texture": true
+"vram_texture": false
 }
 
 [deps]
 
 source_file="res://textures/room.hdr"
-dest_files=["res://.godot/imported/room.hdr-83fa525c10895e93562baf514c7b8f54.bptc.ctex", "res://.godot/imported/room.hdr-83fa525c10895e93562baf514c7b8f54.astc.ctex"]
+dest_files=["res://.godot/imported/room.hdr-83fa525c10895e93562baf514c7b8f54.ctex"]
 
 [params]
 
-compress/mode=2
+compress/mode=0
 compress/high_quality=false
 compress/high_quality_mode=0
 compress/lossy_quality=0.7

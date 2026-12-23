@@ -145,7 +145,6 @@ func apply_graphics() -> void:
 	var g: Dictionary = Config.data.graphics
 	var vp := get_viewport()
 	vp.scaling_3d_scale = clampf(g.render_scale, 0.5, 1.0)
-	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if g.render_scale < 0.99 else Viewport.SCALING_3D_MODE_BILINEAR
 	vp.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X, Viewport.MSAA_8X][clampi(g.msaa, 0, 3)]
 	vp.anisotropic_filtering_level = {0: 0, 2: 1, 4: 2, 8: 3, 16: 4}.get(int(g.filtering), 2)
 	Engine.max_fps = int(g.fps)

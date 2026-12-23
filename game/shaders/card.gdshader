@@ -12,6 +12,7 @@ instance uniform float back_layer = 0.0;
 instance uniform float bend = 0.0;
 instance uniform float dim = 0.0;
 instance uniform float boost = 0.0;
+instance uniform float cover_at = 9.0;
 instance uniform vec4 glow : source_color = vec4(0.0);
 
 varying float side;
@@ -46,11 +47,17 @@ void fragment() {
 	}
 	vec2 weave = local * 330.0;
 	float fade = clamp(1.0 - length(fwidth(weave)) * 0.55, 0.0, 1.0);
-	vec2 tilt = vec2(cos(weave.x) * step(0.0, sin(weave.y)), cos(weave.y) * step(0.0, -sin(weave.x))) * 0.03 * fade * (1.0 - foil);
+	vec2 tilt = vec2(cos(weave.x) * step(0.0, sin(weave.y)), cos(weave.y) * step(0.0, -sin(weave.x))) * 0.03 * fade * (1.0 - foil) * (1.0 - boost);
 	vec3 n = NORMAL;
 	n = normalize(n + (VIEW_MATRIX * MODEL_MATRIX * vec4(tilt.x, 0.0, tilt.y, 0.0)).xyz);
 	NORMAL = n;
 	ALBEDO = mix(color, color * vec3(1.12, 1.02, 0.82), foil) * (1.0 - dim * 0.55);
+	if (boost > 0.5 && front) {
+		float gap = cover_at - local.x;
+		float shade = exp(-max(gap, 0.0) * 34.0) * 0.55 + exp(-max(gap, 0.0) * 9.0) * 0.22;
+		float rim = smoothstep(card_size.x * 0.5 - 0.007, card_size.x * 0.5, abs(local.x));
+		ALBEDO *= 1.0 - clamp(shade + rim * 0.22, 0.0, 0.75);
+	}
 	METALLIC = foil * 0.92;
 	ROUGHNESS = mix(0.5, 0.27, foil);
 	SPECULAR = 0.5;
@@ -63,7 +70,7 @@ void fragment() {
 	EMISSION = ALBEDO * (1.0 - METALLIC) * amb;
 	vec3 spec = env_brdf(mix(vec3(0.04), ALBEDO, METALLIC), ROUGHNESS, clamp(dot(n, VIEW), 0.0, 1.0));
 	vec3 bounce = (INV_VIEW_MATRIX * vec4(reflect(-VIEW, n), 0.0)).xyz;
-	EMISSION += mix(room_light(bounce, ROUGHNESS) * ao, mirror.rgb, mirror.a) * spec * mix(0.45, 1.0, METALLIC);
+	EMISSION += mix(room_light(bounce, ROUGHNESS) * ao, mirror.rgb, mirror.a) * spec * mix(mix(0.45, 0.12, boost), 1.0, METALLIC);
 	vec2 q = abs(local) - card_size * 0.5 + 0.05;
 	float edge = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 0.05;
 	float ring = smoothstep(-0.05, -0.004, edge);
@@ -80,5 +87,5 @@ void light() {
 	vec3 d;
 	vec3 s = brdf(NORMAL, VIEW, LIGHT, ALBEDO, ROUGHNESS, METALLIC, 0.0, d);
 	DIFFUSE_LIGHT += d * LIGHT_COLOR * vis * 0.3183;
-	SPECULAR_LIGHT += s * LIGHT_COLOR * vis * mix(0.12, 0.3183, METALLIC);
+	SPECULAR_LIGHT += s * LIGHT_COLOR * vis * mix(mix(0.12, 0.03, boost), 0.3183, METALLIC);
 }

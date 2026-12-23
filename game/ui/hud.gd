@@ -218,12 +218,16 @@ func _detail(seat: int, view: Dictionary) -> String:
 			if view.trump < 0:
 				return ""
 			var made: String = tr("Maker, ") if view.contract_player == seat else ""
-			return made + tr("%d tricks") % view.tricks[seat] if made != "" or view.tricks[seat] > 0 else ""
+			return made + _plural(view.tricks[seat], "trick") if made != "" or view.tricks[seat] > 0 else ""
 		"shanghai":
-			return tr("%d cards, %d buys") % [game.hand(seat).size(), view.buys_left[seat]] if not view.buys_left.is_empty() else ""
+			return "%s, %s" % [_plural(game.hand(seat).size(), "card"), _plural(view.buys_left[seat], "buy")] if not view.buys_left.is_empty() else ""
 		"rummy":
-			return tr("%d cards") % game.hand(seat).size()
+			return _plural(game.hand(seat).size(), "card")
 	return ""
+
+
+static func _plural(n: int, word: String) -> String:
+	return TranslationServer.translate_plural("%d " + word, "%d " + word + "s", n) % n
 
 
 static func _number(n: int) -> String:
