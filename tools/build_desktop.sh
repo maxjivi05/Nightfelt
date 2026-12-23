@@ -5,7 +5,7 @@ platform=${1:?usage: tools/build_desktop.sh linux|windows}
 godot=${GODOT:-.tools/bin/godot}
 scons=${SCONS:-.tools/venv/bin/scons}
 case $platform in
-linux) preset=Linux binary=nightfelt.x86_64 extra=() ;;
+linux) preset=Linux binary=nightfelt.x86_64 extra=(use_static_cpp=no) ;;
 windows) preset=Windows binary=Nightfelt.exe extra=(use_mingw=yes) ;;
 *) echo "unknown platform $platform" >&2; exit 2 ;;
 esac
