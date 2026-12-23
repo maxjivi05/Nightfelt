@@ -12,3 +12,6 @@ game/bin/
 *.keystore
 export_credentials.cfg
 android/
+server/node_modules/
+server/.wrangler/
+server/.dev.vars
