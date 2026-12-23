@@ -1,0 +1,47 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build
+    uses: ./.github/workflows/build.yml
+    secrets: inherit
+
+  ios:
+    name: iOS
+    uses: ./.github/workflows/ios.yml
+    secrets: inherit
+
+  publish:
+    name: Publish
+    needs: [build, ios]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: files
+          merge-multiple: true
+      - name: Name the files
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          cd files
+          ls -la
+          mv nightfelt-release.apk "nightfelt-$version-android.apk"
+          mv nightfelt-linux.tar.gz "nightfelt-$version-linux.tar.gz"
+          mv nightfelt-windows.zip "nightfelt-$version-windows.zip"
+          if [ -f nightfelt-unsigned.ipa ]; then mv nightfelt-unsigned.ipa "nightfelt-$version-ios-unsigned.ipa"; fi
+          sha256sum nightfelt-* > SHA256SUMS.txt
+      - name: Create a draft release
+        run: gh release create "$GITHUB_REF_NAME" files/* --draft --title "Nightfelt ${GITHUB_REF_NAME#v}" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

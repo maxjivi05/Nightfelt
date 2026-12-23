@@ -16,32 +16,42 @@ Blackbird, Spades, Hearts, Euchre, Rummy, Shanghai and Ten Thousand, against opp
 
 ## Building
 
-Android needs the SDK, NDK 30, godot-cpp in `.tools/godot-cpp`, Godot 4.8 in `.tools/bin/godot` and a Python environment with SCons in `.tools/venv`.
+Every script sets up what it needs on first use: Godot 4.8 and its export templates, godot-cpp, SCons and the Opus source are downloaded into `.tools` at pinned versions and checked against their hashes.
 
-```
-tools/build_android.sh debug
-tools/build_android.sh emulator
-```
+| Target | Command | Also needed |
+|---|---|---|
+| Android | `tools/build_android.sh release` | Linux, a JDK in `JAVA_HOME`, the Android SDK with NDK 30.0.16248370 |
+| Android emulator | `tools/build_android.sh emulator` | the same |
+| Linux | `tools/build_desktop.sh linux` | Linux |
+| Windows | `tools/build_desktop.sh windows` | Linux with MinGW-w64 |
+| iOS | `tools/build_ios.sh release` | a Mac with Xcode 26 |
 
-Linux and Windows builds both come from a Linux machine. Windows needs MinGW-w64 (`x86_64-w64-mingw32-g++`). The archives land in `build/`.
+Results land in `build/`. Without `IOS_TEAM_ID` the iOS result is an unsigned `.ipa`.
 
-```
-tools/build_desktop.sh linux
-tools/build_desktop.sh windows
-```
+To work on the project, run `tools/setup.sh`, build the library with `.tools/venv/bin/scons platform=linux target=template_debug api_version=4.7` and open `game/` in `.tools/bin/godot`.
 
-iOS needs a Mac with Xcode 26. Without `IOS_TEAM_ID` the result is an unsigned `.ipa`. The `iOS` workflow does the same on a hosted runner.
+## Checks
 
-```
-tools/build_ios.sh release
-```
+| Command | What it covers |
+|---|---|
+| `tools/test_core.sh` | Rules, search and the network format, with sanitizers |
+| `tools/test_voice.sh` | Voice codec, echo guard and hostile packets |
+| `tools/check_game.sh` | Plays and resumes all seven games without a window |
+| `cd server && npm test` | Online play against a local server |
 
-The first build downloads the Opus source into `.tools` and checks its SHA-256. Voice tests:
+The `Checks` workflow runs all of them on every pull request.
 
-```
-tools/test_voice.sh
-.tools/bin/godot --headless --path game --script res://dev/voice_check.gd
-```
+## Releasing
+
+1. Run `tools/set_version.sh 1.2.3 45` on a branch, where 45 is one more than the last Android version code, and merge it.
+2. Push the tag `v1.2.3`. The `Release` workflow builds every platform and leaves a draft release to review and publish.
+
+Optional repository secrets for Android builds:
+
+| Secret | Purpose |
+|---|---|
+| `ANDROID_KEYSTORE` | Base64 of the signing key. Without it each build gets a new key and cannot update an installed copy. |
+| `GOOGLE_SERVICES` | Contents of `google-services.json`, which turns on invite notifications |
 
 ## Playing on a computer
 

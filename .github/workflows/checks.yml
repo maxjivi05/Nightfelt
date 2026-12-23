@@ -1,0 +1,89 @@
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rules:
+    name: Rules and voice
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            .tools/opus-1.6.1
+            build/test_voice/*.o
+          key: voice-${{ runner.os }}-${{ hashFiles('tools/fetch_opus.sh', 'tools/test_voice.sh') }}
+      - name: Test the rules
+        run: tools/test_core.sh
+      - name: Test the voice codec
+        run: tools/test_voice.sh
+
+  server:
+    name: Server (${{ matrix.suite }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [play, faults]
+    defaults:
+      run:
+        working-directory: server
+    env:
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - name: Install packages
+        run: npm ci
+      - name: Check types
+        run: npm run types
+      - name: Run the suite
+        run: node --experimental-strip-types test/${{ matrix.suite }}.ts
+
+  game:
+    name: Game
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            .tools
+            game/.godot/imported
+            build/obj
+            .sconsign.dblite
+          key: game-${{ runner.os }}-${{ hashFiles('tools/setup.sh', 'tools/fetch_opus.sh') }}-${{ hashFiles('core/src/**', 'extension/**', 'SConstruct', 'game/textures/**', 'game/shaders/**') }}
+          restore-keys: game-${{ runner.os }}-${{ hashFiles('tools/setup.sh', 'tools/fetch_opus.sh') }}-
+      - name: Set up the tools
+        run: tools/setup.sh
+      - name: Build the engine library
+        run: .tools/venv/bin/scons platform=linux arch=x86_64 target=template_debug api_version=4.7 -j"$(nproc)" -s
+      - name: Import the project
+        run: tools/import.sh checks
+      - name: Play and resume every game
+        run: tools/check_game.sh
+        env:
+          JOBS: 8
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: game-logs
+          path: build/checks
