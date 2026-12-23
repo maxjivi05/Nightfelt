@@ -6,13 +6,14 @@ import WebSocket from "ws";
 import { Engine } from "../src/engine.ts";
 
 const PORT = 8799;
-const BASE = `http://127.0.0.1:${PORT}`;
+const LIVE = process.env.SERVER;
+const BASE = LIVE ?? `http://127.0.0.1:${PORT}`;
 const module = new WebAssembly.Module(readFileSync(new URL("../src/core.wasm", import.meta.url)));
 const store = mkdtempSync(join(tmpdir(), "nightfelt-"));
-const server = spawn("node_modules/.bin/wrangler", ["dev", "--local", "--port", String(PORT), "--ip", "127.0.0.1", "--persist-to", store, "--log-level", "error"], { env: { ...process.env, WRANGLER_SEND_METRICS: "false", CI: "1" }, stdio: ["ignore", "pipe", "pipe"] });
+const server = LIVE ? null : spawn("node_modules/.bin/wrangler", ["dev", "--local", "--port", String(PORT), "--ip", "127.0.0.1", "--persist-to", store, "--log-level", "error"], { env: { ...process.env, WRANGLER_SEND_METRICS: "false", CI: "1" }, stdio: ["ignore", "pipe", "pipe"] });
 let noise = "";
-server.stdout.on("data", d => (noise += d));
-server.stderr.on("data", d => (noise += d));
+server?.stdout.on("data", d => (noise += d));
+server?.stderr.on("data", d => (noise += d));
 
 let failures = 0;
 const check = (ok: unknown, what: string) => {
@@ -297,7 +298,7 @@ try {
 	++failures;
 	console.log("FAILED", e);
 } finally {
-	server.kill("SIGTERM");
+	server?.kill("SIGTERM");
 	await sleep(500);
 	rmSync(store, { recursive: true });
 }

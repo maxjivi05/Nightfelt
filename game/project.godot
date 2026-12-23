@@ -44,7 +44,7 @@ pointing/emulate_mouse_from_touch=true
 
 [nightfelt]
 
-online/server=""
+online/server="https://nightfelt.nightfelt-server.workers.dev"
 
 [rendering]
 

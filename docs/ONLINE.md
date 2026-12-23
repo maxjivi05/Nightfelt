@@ -56,3 +56,7 @@ With a local server on port 8801:
 ## Push
 
 Set `PUSH_PROJECT`, `PUSH_EMAIL` and `PUSH_KEY` from a Firebase service account with `wrangler secret put`. Without them invites are only shown inside the app.
+
+## Live server
+
+The live address is `https://nightfelt.nightfelt-server.workers.dev`. Deploy with `npx wrangler deploy` in `server/`. `SERVER=<address> node --experimental-strip-types test/play.ts` runs the server checks against a deployed server; sign-ups are limited to 20 an hour per address.
