@@ -7,3 +7,4 @@ for shader in trace_compute trace_hardware; do
 		fi
 	done
 done
+exit 0

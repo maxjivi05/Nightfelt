@@ -2,7 +2,6 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tools/setup.sh android
-tools/refresh_shaders.sh
 mode=${1:-debug}
 arch=arm64
 preset=Android
@@ -31,4 +30,5 @@ export GRADLE_OPTS="-Dorg.gradle.daemon=false ${GRADLE_OPTS:-}"
 bash "$template/gradlew" -p push --project-cache-dir "$PWD/build/push-cache" --no-daemon -q install
 export GODOT_ANDROID_KEYSTORE_DEBUG_PATH=$PWD/.tools/debug.keystore GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android
 export GODOT_ANDROID_KEYSTORE_RELEASE_PATH=$GODOT_ANDROID_KEYSTORE_DEBUG_PATH GODOT_ANDROID_KEYSTORE_RELEASE_USER=androiddebugkey GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD=android
+tools/import.sh mobile
 .tools/bin/godot --headless --path game --export-"$mode" "$preset" "$PWD/build/$out.apk"

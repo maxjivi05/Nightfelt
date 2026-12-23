@@ -11,11 +11,10 @@ windows) preset=Windows binary=Nightfelt.exe extra=(use_mingw=yes) ;;
 esac
 tools/setup.sh "$platform"
 export XDG_DATA_HOME=$PWD/.tools/share
-tools/refresh_shaders.sh
 "$scons" platform="$platform" arch=x86_64 target=template_release api_version=4.7 -j"$(nproc)" -s "${extra[@]}"
 out=build/$platform
 mkdir -p "$out"
-"$godot" --headless --path game --import
+tools/import.sh desktop
 "$godot" --headless --path game --export-release "$preset" "$PWD/$out/$binary"
 for file in "$binary" "${binary%.*}.pck"; do
 	[ -s "$out/$file" ] || { echo "missing $out/$file" >&2; exit 1; }

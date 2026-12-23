@@ -68,6 +68,8 @@ jobs:
           path: |
             .tools
             game/.godot/imported
+            build/obj
+            .sconsign.dblite
           key: game-${{ runner.os }}-${{ hashFiles('tools/setup.sh', 'tools/fetch_opus.sh') }}-${{ hashFiles('core/src/**', 'extension/**', 'SConstruct', 'game/textures/**', 'game/shaders/**') }}
           restore-keys: game-${{ runner.os }}-${{ hashFiles('tools/setup.sh', 'tools/fetch_opus.sh') }}-
       - name: Set up the tools
@@ -75,7 +77,7 @@ jobs:
       - name: Build the engine library
         run: .tools/venv/bin/scons platform=linux arch=x86_64 target=template_debug api_version=4.7 -j"$(nproc)" -s
       - name: Import the project
-        run: .tools/bin/godot --headless --path game --import
+        run: tools/import.sh checks
       - name: Play and resume every game
         run: tools/check_game.sh
         env:
