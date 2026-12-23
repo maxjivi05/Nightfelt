@@ -100,12 +100,12 @@ async function match(kind: string, seats: number, options: Record<string, number
 				act();
 			} else if (m.t === "error" && m.why === "slow") {
 				++slowed;
-				const at = seq;
-				setTimeout(() => {
-					if (seq !== at) return;
-					sent = -2;
-					act();
-				}, 400);
+				if (m.on === "next") setTimeout(() => line.send({ t: "next" }), 400);
+				if (m.on === "move" && m.seq === seq)
+					setTimeout(() => {
+						sent = -2;
+						act();
+					}, 400);
 			}
 		};
 		line.on(line.last("table"));

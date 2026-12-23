@@ -206,8 +206,8 @@ export class Room extends DurableObject<Env> {
 		try { m = JSON.parse(raw); } catch { return; }
 		if (typeof m !== "object" || !m) return;
 		if (m.t === "chat" || m.t === "react") {
-			if (!rate.chat.take()) return this.send(ws, { t: "error", why: "slow" });
-		} else if (!rate.move.take()) return this.send(ws, { t: "error", why: "slow" });
+			if (!rate.chat.take()) return this.send(ws, { t: "error", why: "slow", on: String(m.t).slice(0, 12), seq: Number(m.seq ?? -1) });
+		} else if (!rate.move.take()) return this.send(ws, { t: "error", why: "slow", on: String(m.t).slice(0, 12), seq: Number(m.seq ?? -1) });
 		const me = t.players[seat]!;
 		switch (m.t) {
 			case "move": {
