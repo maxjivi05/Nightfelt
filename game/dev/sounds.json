@@ -1,0 +1,133 @@
+{
+	"sounds": {
+		"deal": {
+			"count": 8,
+			"loudness": -33
+		},
+		"slide": {
+			"count": 8,
+			"loudness": -31
+		},
+		"place": {
+			"count": 8,
+			"loudness": -29
+		},
+		"lift": {
+			"count": 6,
+			"loudness": -36
+		},
+		"fan": {
+			"count": 6,
+			"loudness": -32
+		},
+		"riffle": {
+			"count": 6,
+			"loudness": -28
+		},
+		"bridge": {
+			"count": 6,
+			"loudness": -29
+		},
+		"square": {
+			"count": 6,
+			"loudness": -29
+		},
+		"gather": {
+			"count": 6,
+			"loudness": -31
+		},
+		"dice_felt": {
+			"count": 10,
+			"loudness": -27
+		},
+		"dice_dice": {
+			"count": 8,
+			"loudness": -33
+		},
+		"dice_rail": {
+			"count": 6,
+			"loudness": -29
+		},
+		"dice_shake": {
+			"count": 6,
+			"loudness": -29
+		},
+		"knock": {
+			"count": 6,
+			"loudness": -29
+		},
+		"tap": {
+			"count": 6,
+			"loudness": -34
+		},
+		"toggle": {
+			"count": 6,
+			"loudness": -34
+		},
+		"open": {
+			"count": 6,
+			"loudness": -36
+		},
+		"close": {
+			"count": 6,
+			"loudness": -37
+		},
+		"tick": {
+			"count": 6,
+			"loudness": -32
+		},
+		"turn": {
+			"count": 6,
+			"loudness": -29
+		},
+		"bid": {
+			"count": 6,
+			"loudness": -30
+		},
+		"trick": {
+			"count": 6,
+			"loudness": -30
+		},
+		"trump": {
+			"count": 3,
+			"loudness": -27
+		},
+		"nil": {
+			"count": 2,
+			"loudness": -27
+		},
+		"bust": {
+			"count": 3,
+			"loudness": -27
+		},
+		"invite": {
+			"count": 2,
+			"loudness": -26
+		},
+		"message": {
+			"count": 6,
+			"loudness": -30
+		},
+		"react": {
+			"count": 6,
+			"loudness": -31
+		},
+		"hand_won": {
+			"count": 2,
+			"loudness": -26
+		},
+		"hand_lost": {
+			"count": 2,
+			"loudness": -27
+		},
+		"match_won": {
+			"count": 1,
+			"loudness": -23
+		},
+		"match_lost": {
+			"count": 1,
+			"loudness": -24
+		}
+	},
+	"fire": -40
+}

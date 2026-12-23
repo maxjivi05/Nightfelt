@@ -199,6 +199,14 @@ func _tempo() -> float:
 	return rate * 3.5 if _hurry else rate
 
 
+func _pitch() -> float:
+	return clampf(sqrt(_tempo()), 0.9, 1.3)
+
+
+func _travel(card: Card3D) -> float:
+	return clampf(0.55 + card.position.distance_to(card.home.origin) * 0.16, 0.6, 1.15)
+
+
 func _wait(seconds: float) -> void:
 	var left := seconds
 	while left > 0.0 and _alive and not _rush:
@@ -924,7 +932,7 @@ func _riffle(order: Array[Card3D], cut: Array, last: bool) -> void:
 	await _wait(0.26)
 	if not _alive:
 		return
-	Sound.play("shuffle", 0.9)
+	Sound.play("riffle", 1.0, order[0].position, _pitch())
 	await _each(count, 0.46 / count, func(i: int):
 		var way := -1.0 if cut[2][i] else 1.0
 		order[i].glide(_shuffled(_deck_spot(i), way * 0.2, way * -0.09, 0.0), 0.13 / _tempo(), 0.0, 0.03))
@@ -933,8 +941,10 @@ func _riffle(order: Array[Card3D], cut: Array, last: bool) -> void:
 		return
 	for i in count:
 		order[i].glide(_deck_spot(i), 0.18 / _tempo())
-	Sound.play("place" if last else "slide", 0.5)
+	Sound.play("bridge", 0.9, order[0].position, _pitch())
 	await _wait(0.22)
+	if last and _alive:
+		Sound.play("square", 0.9, order[0].position)
 
 
 func _shuffle(order: Array[Card3D], gather: bool) -> void:
@@ -947,7 +957,7 @@ func _shuffle(order: Array[Card3D], gather: bool) -> void:
 	start.append_array(first[0])
 	start.append_array(first[1])
 	if gather:
-		Sound.play("slide")
+		Sound.play("gather", 1.0, _deck_spot(0).origin)
 		for i in start.size():
 			start[i].glide(_deck_spot(i), 0.42 / _tempo(), 0.12 * i / start.size() / _tempo(), 0.12)
 		await _wait(0.6)
@@ -1033,7 +1043,7 @@ func _deal(deals: Array) -> void:
 		_packs[seat].append(c)
 		c.glide(_pack_spot(seat, _packs[seat].size() - 1), 0.32 / _tempo(), 0.0, 0.16, 0.7)
 		if pace > 0.05 or k % 2 == 0:
-			Sound.play("slide", 0.6)
+			Sound.play("deal", _travel(c), c.home.origin)
 		if is_melding() and _packs[seat].size() == 1 + k / deals.size() and k % deals.size() == deals.size() - 1:
 			state_changed.emit())
 	await _wait(0.42)
@@ -1046,7 +1056,7 @@ func _deal(deals: Array) -> void:
 	_central = false
 	_packs = []
 	_deck = []
-	Sound.play("slide")
+	Sound.play("fan", 1.0, _pack_spot(ME, 0).origin)
 	for s in seats:
 		if not _hands[s].is_empty():
 			place(0.42 / _tempo(), _hands[s], 0.22, (0.024 if s == ME else 0.012) / _tempo())
@@ -1076,7 +1086,7 @@ func _give_up(seat: int, id: int) -> void:
 func _restock() -> void:
 	var under := _discards.slice(0, -1)
 	_dealing = true
-	Sound.play("slide")
+	Sound.play("gather", 1.0, _pile_center())
 	for i in under.size():
 		var c := _node(under[i])
 		c.visible = i >= under.size() - 24
@@ -1133,17 +1143,20 @@ func _event(e: Dictionary) -> void:
 			else:
 				_up = ids[0]
 			place(0.4 / _tempo(), ids, 0.35)
-			Sound.play("place")
-			await _wait(0.4)
+			await _wait(0.26)
+			Sound.play("place", 0.9, top.home.origin)
+			await _wait(0.14)
 		"bid":
 			var text := str(e.a)
 			if kind == "spades" and e.a == 0:
 				text = tr("Blind nil") if e.b else tr("Nil")
 			said.emit(p, text, 1)
+			Sound.play("nil" if kind == "spades" and e.a == 0 else "bid")
 			state_changed.emit()
 			await _wait(0.55)
 		"pass":
 			said.emit(p, tr("Pass"), 0)
+			Sound.play("knock", 0.8, seat_anchor(p))
 			await _wait(0.38)
 		"trump":
 			said.emit(p, Games.suit_name(kind, e.a) + (tr(", alone") if e.b else ""), 2)
@@ -1153,7 +1166,7 @@ func _event(e: Dictionary) -> void:
 				if h == ME:
 					_hands[ME] = order_hand(_hands[ME])
 			place(0.3)
-			Sound.play("turn")
+			Sound.play("trump")
 			state_changed.emit()
 			await _wait(0.8)
 		"take_nest":
@@ -1163,7 +1176,7 @@ func _event(e: Dictionary) -> void:
 			_hands[p].append_array(ids)
 			if p == ME:
 				_hands[ME] = order_hand(_hands[ME])
-			Sound.play("slide")
+			Sound.play("gather", 0.9, seat_anchor(p))
 			place(0.42, [], 0.25)
 			await _wait(0.55)
 		"give":
@@ -1172,7 +1185,7 @@ func _event(e: Dictionary) -> void:
 				_hands[e.a].append(id)
 			if e.last:
 				_hands[ME] = order_hand(_hands[ME])
-				Sound.play("slide")
+				Sound.play("slide", 1.0, seat_anchor(e.a))
 				place(0.55, [], 0.3)
 				await _wait(0.7)
 		"discard":
@@ -1182,7 +1195,7 @@ func _event(e: Dictionary) -> void:
 				_discards.append_array(ids)
 				place(0.32, ids, 0.35)
 				await _wait(0.12)
-				Sound.play("place")
+				Sound.play("place", 1.0, _pile_center())
 				place(0.3, _hands[p] if not _hands[p].is_empty() else [-9])
 				await _wait(0.34)
 			else:
@@ -1191,7 +1204,7 @@ func _event(e: Dictionary) -> void:
 					c.set_held(false)
 					var t := seat_anchor(p) * 1.35
 					c.glide(Transform3D(_face_down(Basis.IDENTITY).scaled(Vector3.ONE * 0.7), t + Vector3.UP * 0.2), 0.4, 0.0, 0.3)
-				Sound.play("slide")
+				Sound.play("slide", 1.0, seat_anchor(p))
 				place(0.35, _hands[p])
 				await _wait(0.42)
 				for id in ids:
@@ -1208,9 +1221,9 @@ func _event(e: Dictionary) -> void:
 			c.set_dim(0.0)
 			c.set_glow(Color.TRANSPARENT)
 			c.glide(_trick_spot(p, _trick.size() - 1, id), 0.36 / speed, 0.0, 0.42, 0.5 if p != ME else 0.0)
-			Sound.play("slide", 0.8)
+			Sound.play("slide", 0.8 * _travel(c), c.position)
 			await _wait(0.2)
-			Sound.play("place")
+			Sound.play("place", 1.0 if p == ME else 0.85, c.home.origin)
 			if p == ME:
 				Sound.buzz(14)
 			if not _hands[p].is_empty():
@@ -1225,7 +1238,8 @@ func _event(e: Dictionary) -> void:
 			if win:
 				win.set_glow(Color(1.0, 0.72, 0.28, 0.75))
 			await _wait(0.62)
-			Sound.play("trick", 0.7)
+			Sound.play("trick", 1.0 if p == ME or (Games.INFO[kind].teams and p % 2 == 0) else 0.6)
+			Sound.play("gather", 0.9, seat_anchor(p))
 			if kind in ["blackbird", "hearts"] and e.a > 0:
 				said.emit(p, "+%d" % e.a, 2)
 			var to := seat_anchor(p) * Vector3(1.12, 1, 1.12)
@@ -1245,7 +1259,7 @@ func _event(e: Dictionary) -> void:
 			for id in ids:
 				_node(id).transform = _deck_spot(18)
 				_hands[p].append(id)
-			Sound.play("slide")
+			Sound.play("slide", 1.0, _deck_spot(18).origin)
 			place(0.36, _hands[p], 0.35)
 			state_changed.emit()
 			await _wait(0.4)
@@ -1258,7 +1272,7 @@ func _event(e: Dictionary) -> void:
 			if e.type == "buy":
 				said.emit(p, tr("I'll buy that"), 2)
 				state_changed.emit()
-			Sound.play("slide")
+			Sound.play("slide", 1.0, _pile_center())
 			place(0.4, _hands[p], 0.35)
 			place(0.2, _discards if not _discards.is_empty() else [-9])
 			await _wait(0.46)
@@ -1275,11 +1289,13 @@ func _event(e: Dictionary) -> void:
 					if id not in _melds[e.a].cards:
 						_melds[e.a].cards.append(id)
 				_melds[e.a].cards = _melds[e.a].cards.filter(func(id): return not _held_anywhere(id))
-			Sound.play("place")
-			Sound.play("slide", 0.6)
+			Sound.play("slide", 0.8, seat_anchor(p))
 			place(0.42, [], 0.3)
 			state_changed.emit()
-			await _wait(0.5)
+			await _wait(0.28)
+			if cards.has(ids[0]):
+				Sound.play("place", 0.9, cards[ids[0]].home.origin)
+			await _wait(0.22)
 		"reshuffle":
 			note.emit(tr("The discards become the new stock"))
 			await _restock()
@@ -1368,7 +1384,7 @@ func select(id: int) -> void:
 		elif selected.size() >= limit():
 			return
 		selected.append(id)
-	Sound.play("slide", 0.35)
+	Sound.play("lift")
 	place(0.16, _hands[ME])
 	_refresh_legal()
 	selection_changed.emit()
@@ -1436,7 +1452,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if not _dragging and event.position.distance_to(_press) > 22.0:
 			_dragging = true
 			_reveal(_pressed_card)
-			Sound.play("slide", 0.4)
+			Sound.play("lift")
 		if _dragging:
 			_drag(event.position)
 
@@ -1691,14 +1707,22 @@ func _dice_event(e: Dictionary) -> void:
 			var from := seat_anchor(e.player) * Vector3(0.9, 1, 0.8) + Vector3.UP * 0.9
 			var k := 0
 			var last: Tween
-			Sound.play("dice")
 			var path := _throw_paths(from, e.cards.size())
+			for i in 6:
+				if int(e.b) & (1 << i):
+					dice[i].set_glow(0.0)
+					dice[i].slide(path[k][0], 0.24 / _tempo(), 0.3)
+					k += 1
+			Sound.play("dice_shake", 1.0, from, _pitch())
+			await _wait(0.26)
+			if not _alive:
+				return
+			k = 0
 			for i in 6:
 				if not (int(e.b) & (1 << i)):
 					continue
 				var turn := _rng.randf_range(-PI, PI)
 				_dice_spots[i] = {"at": path[k][1], "turn": turn}
-				dice[i].set_glow(0.0)
 				last = dice[i].throw(path[k][0], path[k][1], e.cards[k], turn, _rng.randf_range(1.05, 1.1) / speed, _rng)
 				k += 1
 			await _wait(1.35)
@@ -1712,19 +1736,20 @@ func _dice_event(e: Dictionary) -> void:
 				var goal: Vector3 = _dice_home(i) if kept else _dice_spots[i].at
 				dice[i].set_glow(1.0 if kept else 0.0)
 				if not dice[i].bound_for(goal):
-					dice[i].slide(goal, 0.34, 0.5 + (rank % 3) * 0.4)
+					var beside := kept and range(6).any(func(j): return absi(i - j) == 1 and int(e.b) & (1 << j))
+					dice[i].slide(goal, 0.34, 0.5 + (rank % 3) * 0.4).tween_callback(Sound.play.bind("dice_dice" if beside else "dice_felt", 0.9 if beside else 0.4, goal))
 					rank += 1
-			Sound.play("place", 0.7)
 			state_changed.emit()
 			await _wait(0.34 if e.player != ME else 0.05)
 		"bust":
 			said.emit(e.player, tr("Bust"), 3)
-			Sound.play("lose", 0.6)
+			Sound.play("bust")
 			state_changed.emit()
 			await _wait(1.0)
 		"bank":
 			said.emit(e.player, "+%d" % e.a, 1)
-			Sound.play("trick", 0.8)
+			Sound.play("dice_rail", 1.0, seat_anchor(e.player))
+			Sound.play("trick")
 			state_changed.emit()
 			await _wait(0.8)
 		"note":
@@ -1757,7 +1782,7 @@ func _keep(best: int) -> void:
 		selected.append(best)
 	hint_card = []
 	var move := {"type": "keep", "cards": PackedInt32Array(selected)}
-	Sound.play("click")
+	Sound.play("tap")
 	if engine.is_legal(move):
 		engine.play(move)
 		_kept = move

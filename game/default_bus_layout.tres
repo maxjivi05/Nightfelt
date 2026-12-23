@@ -1,0 +1,99 @@
+[gd_resource type="AudioBusLayout" format=3]
+
+[sub_resource type="AudioEffectHardLimiter" id="limiter"]
+resource_name = "Limiter"
+ceiling_db = -1.0
+release = 0.15
+
+[sub_resource type="AudioEffectReverb" id="room"]
+resource_name = "Room"
+room_size = 0.32
+damping = 0.72
+spread = 0.7
+hipass = 0.25
+dry = 1.0
+wet = 0.07
+
+[sub_resource type="AudioEffectPanner" id="far_left"]
+resource_name = "Pan"
+pan = -0.36
+
+[sub_resource type="AudioEffectPanner" id="left"]
+resource_name = "Pan"
+pan = -0.18
+
+[sub_resource type="AudioEffectPanner" id="right"]
+resource_name = "Pan"
+pan = 0.18
+
+[sub_resource type="AudioEffectPanner" id="far_right"]
+resource_name = "Pan"
+pan = 0.36
+
+[resource]
+bus/0/effect/0/effect = SubResource("limiter")
+bus/0/effect/0/enabled = true
+bus/1/name = &"Heard"
+bus/1/solo = false
+bus/1/mute = false
+bus/1/bypass_fx = false
+bus/1/volume_db = 0.0
+bus/1/send = &"Master"
+bus/2/name = &"Voices"
+bus/2/solo = false
+bus/2/mute = false
+bus/2/bypass_fx = false
+bus/2/volume_db = 0.0
+bus/2/send = &"Heard"
+bus/3/name = &"Interface"
+bus/3/solo = false
+bus/3/mute = false
+bus/3/bypass_fx = false
+bus/3/volume_db = 0.0
+bus/3/send = &"Heard"
+bus/4/name = &"Effects"
+bus/4/solo = false
+bus/4/mute = false
+bus/4/bypass_fx = false
+bus/4/volume_db = 0.0
+bus/4/send = &"Master"
+bus/4/effect/0/effect = SubResource("room")
+bus/4/effect/0/enabled = true
+bus/5/name = &"Ambience"
+bus/5/solo = false
+bus/5/mute = false
+bus/5/bypass_fx = false
+bus/5/volume_db = 0.0
+bus/5/send = &"Master"
+bus/6/name = &"Effects far left"
+bus/6/solo = false
+bus/6/mute = false
+bus/6/bypass_fx = false
+bus/6/volume_db = 0.0
+bus/6/send = &"Effects"
+bus/6/effect/0/effect = SubResource("far_left")
+bus/6/effect/0/enabled = true
+bus/7/name = &"Effects left"
+bus/7/solo = false
+bus/7/mute = false
+bus/7/bypass_fx = false
+bus/7/volume_db = 0.0
+bus/7/send = &"Effects"
+bus/7/effect/0/effect = SubResource("left")
+bus/7/effect/0/enabled = true
+bus/8/name = &"Effects right"
+bus/8/solo = false
+bus/8/mute = false
+bus/8/bypass_fx = false
+bus/8/volume_db = 0.0
+bus/8/send = &"Effects"
+bus/8/effect/0/effect = SubResource("right")
+bus/8/effect/0/enabled = true
+bus/9/name = &"Effects far right"
+bus/9/solo = false
+bus/9/mute = false
+bus/9/bypass_fx = false
+bus/9/volume_db = 0.0
+bus/9/send = &"Effects"
+bus/9/effect/0/effect = SubResource("far_right")
+bus/9/effect/0/enabled = true

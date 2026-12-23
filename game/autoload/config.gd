@@ -24,7 +24,7 @@ const FELTS := {
 const DEFAULTS := {
 	"graphics": {"preset": "balanced", "render_scale": 0.85, "msaa": 1, "textures": 0, "filtering": 4, "shadows": 2, "reflections": 1, "bloom": 1, "ray_tracing": 0, "rt_quality": 1, "fps": 60, "show_fps": 0},
 	"table": {"felt": "midnight", "back": 0},
-	"play": {"level": 2, "speed": 1, "one_tap": 0, "hints": 1, "sound": 0.8, "haptics": 1, "clock": 0, "room_clock": 60},
+	"play": {"level": 2, "speed": 1, "one_tap": 0, "hints": 1, "sound": 0.8, "ambience": 0.4, "haptics": 1, "clock": 0, "room_clock": 60},
 	"games": {},
 	"hands": {},
 	"stats": {},
@@ -43,6 +43,8 @@ func _ready() -> void:
 		for section in data:
 			if loaded.get(section) is Dictionary:
 				data[section].merge(loaded[section], true)
+		if is_zero_approx(float(data.play.sound)) and not loaded.get("play", {}).has("ambience"):
+			data.play.ambience = 0.0
 	else:
 		_first_run()
 	var known = _read(PROFILES)

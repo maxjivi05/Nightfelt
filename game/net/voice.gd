@@ -6,6 +6,11 @@ signal changed
 signal refused(message: String)
 
 const RATE := 48000
+const OUTPUT := "Voices"
+const HEARD := "Heard"
+const TABLE := "Effects"
+const AUDIBLE := -55.0
+const SETTLE := 600
 const FRAME := 960
 const LONGEST_LEAD := 9600
 const DRIFT := 8192
@@ -36,6 +41,7 @@ var _asking := false
 var _dialog := false
 var _speaking := false
 var _lead := 3840
+var _rattle := -SETTLE
 
 
 func _ready() -> void:
@@ -220,7 +226,7 @@ func _open() -> void:
 	_mic.bus = _bus
 	add_child(_mic)
 	_mic.play()
-	AudioServer.add_bus_effect(0, _played)
+	AudioServer.add_bus_effect(AudioServer.get_bus_index(HEARD), _played)
 	_heard.clear_buffer()
 	_played.clear_buffer()
 	changed.emit()
@@ -238,9 +244,10 @@ func _close() -> void:
 	_mic = null
 	if source is AudioStreamMicrophone:
 		AudioServer.set_input_device_active(false)
-	for i in AudioServer.get_bus_effect_count(0):
-		if AudioServer.get_bus_effect(0, i) == _played:
-			AudioServer.remove_bus_effect(0, i)
+	var heard := AudioServer.get_bus_index(HEARD)
+	for i in AudioServer.get_bus_effect_count(heard):
+		if AudioServer.get_bus_effect(heard, i) == _played:
+			AudioServer.remove_bus_effect(heard, i)
 			break
 	_show_speaking(false)
 	changed.emit()
@@ -257,6 +264,11 @@ func _process(_delta: float) -> void:
 
 
 func _capture() -> void:
+	var table := AudioServer.get_bus_index(TABLE)
+	var now := Time.get_ticks_msec()
+	if maxf(AudioServer.get_bus_peak_volume_left_db(table, 0), AudioServer.get_bus_peak_volume_right_db(table, 0)) > AUDIBLE:
+		_rattle = now
+	_codec.set_wary(now - _rattle < SETTLE)
 	var heard := _heard.get_frames_available()
 	var played := _played.get_frames_available()
 	var count := mini(heard, played)
@@ -293,6 +305,7 @@ func _hear(player: int, packet: PackedByteArray) -> void:
 	stream.buffer_length = 0.25
 	var p := AudioStreamPlayer.new()
 	p.stream = stream
+	p.bus = OUTPUT
 	p.volume_db = linear_to_db(get_player_volume(player))
 	add_child(p)
 	p.play()

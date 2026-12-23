@@ -20,6 +20,9 @@ constexpr int PHASES = 256;
 constexpr int BITRATE = 20000;
 constexpr int EXPECTED_LOSS = 10;
 constexpr int HANGOVER = 18;
+constexpr int WARY_RUN = 6;
+constexpr int WARY_REST = 25;
+constexpr size_t LEAD = 3;
 constexpr int WINDOW = 16;
 constexpr int STALE = 50;
 constexpr int PATIENCE = 6;
@@ -31,6 +34,8 @@ constexpr float OPEN_RATIO = 3.2f;
 constexpr float STAY_RATIO = 1.9f;
 constexpr float SPEECH_TARGET = 0.1f;
 constexpr float PEAK = 0.85f;
+constexpr float VOICING = 0.5f;
+constexpr float WARY_VOICING = 0.6f;
 constexpr double PI = 3.14159265358979323846;
 
 float clean(float v) {
@@ -245,6 +250,8 @@ void VoiceSender::reset() {
 	gate = 1;
 	onset = 0;
 	hold = 0;
+	voiced = 0;
+	unvoiced = 0;
 	open = false;
 	first = false;
 	bundle.clear();
@@ -308,7 +315,12 @@ void VoiceSender::frame(const float *mic, const float *far) {
 	loudness = rms(sound.data(), VOICE_FRAME);
 	const float floor = std::max(noise.track(loudness), QUIETEST / OPEN_RATIO);
 	const bool echo = guard.hears_speaker(loudness, rms(far, VOICE_FRAME));
-	const bool loud = !echo && loudness > floor * (open ? STAY_RATIO : OPEN_RATIO);
+	bool loud = !echo && loudness > floor * (open ? STAY_RATIO : OPEN_RATIO);
+	voiced = loud && voicing(sound.data()) >= (wary ? WARY_VOICING : VOICING) ? voiced + 1 : 0;
+	const bool spoken = voiced >= (wary ? WARY_RUN : 1);
+	unvoiced = spoken ? 0 : unvoiced + 1;
+	if (open && wary && unvoiced > WARY_REST)
+		loud = false;
 
 	if (loud) {
 		const float wanted = std::clamp(SPEECH_TARGET / loudness, 0.5f, 12.0f);
@@ -316,21 +328,21 @@ void VoiceSender::frame(const float *mic, const float *far) {
 	}
 	if (!open) {
 		onset = loud ? onset + 1 : 0;
-		lead[2] = lead[1];
-		lead[1] = lead[0];
+		std::move_backward(lead.begin(), lead.end() - 1, lead.end());
 		lead[0] = sound;
 		lead_count = std::min(lead_count + 1, lead.size());
-		if (onset < 2 || voicing(sound.data()) < 0.5f)
+		if (onset < 2 || !spoken)
 			return;
 		open = true;
 		first = true;
 		hold = HANGOVER;
 		gate = 1;
 		applied = 0;
-		for (size_t i = lead_count; i-- > 0;)
+		for (size_t i = wary ? lead_count : std::min(lead_count, LEAD); i-- > 0;) {
 			encode(lead[i]);
-		if (bundle.size() == VOICE_BUNDLE)
-			flush(false);
+			if (bundle.size() == VOICE_BUNDLE)
+				flush(false);
+		}
 		lead_count = 0;
 		return;
 	}

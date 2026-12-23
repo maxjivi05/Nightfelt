@@ -12,6 +12,10 @@ void VoiceCodec::set_rate(int rate) {
 	sender.set_rate(rate);
 }
 
+void VoiceCodec::set_wary(bool value) {
+	sender.set_wary(value);
+}
+
 void VoiceCodec::feed(const PackedVector2Array &mic, const PackedVector2Array &speaker) {
 	const size_t count = size_t(mic.size());
 	if (!count)
@@ -89,6 +93,7 @@ void VoiceCodec::forget(int seat) {
 
 void VoiceCodec::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_rate", "rate"), &VoiceCodec::set_rate);
+	ClassDB::bind_method(D_METHOD("set_wary", "value"), &VoiceCodec::set_wary);
 	ClassDB::bind_method(D_METHOD("feed", "mic", "speaker"), &VoiceCodec::feed);
 	ClassDB::bind_method(D_METHOD("finish"), &VoiceCodec::finish);
 	ClassDB::bind_method(D_METHOD("reset"), &VoiceCodec::reset);

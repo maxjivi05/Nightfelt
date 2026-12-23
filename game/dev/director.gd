@@ -654,7 +654,7 @@ func _voices() -> void:
 	_expect(voice.get_player_volume(seat) == 1.0, "a new occupant starts with fresh voice settings")
 	main.leave()
 	await _wait(0.3)
-	_expect(not Online.at_table() and AudioServer.get_bus_effect_count(0) == 0, "leaving closes voice")
+	_expect(not Online.at_table() and AudioServer.get_bus_index("Microphone") < 0 and AudioServer.get_bus_effect_count(AudioServer.get_bus_index(Voice.HEARD)) == 0 and Sound._talkers.is_empty(), "leaving closes voice")
 	print("VOICE faults=%d" % faults)
 
 

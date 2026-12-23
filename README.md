@@ -47,6 +47,7 @@ To work on the project, run `tools/setup.sh`, build the library with `.tools/ven
 | `tools/test_core.sh` | Rules, search and the network format, with sanitizers |
 | `tools/test_voice.sh` | Voice codec, echo guard and hostile packets |
 | `tools/check_game.sh` | Plays and resumes all seven games without a window |
+| `tools/check_parts.sh` | Sound files and playback, voice chat, and saving when storage is full |
 | `cd server && npm test` | Online play against a local server |
 
 The `Checks` workflow runs all of them on every pull request.
@@ -79,6 +80,18 @@ Optional repository secrets for Android builds:
 A controller works the same way through its directional pad.
 
 `tools/offscreen.sh 1920x1080 tools/desktop_play.sh build/run "run:build/linux/nightfelt.x86_64" wait:8 key:Return shot:` drives a finished build on a hidden display and saves pictures. It needs sway, Xwayland, xdotool, xwd and ffmpeg; run Windows builds through `wine`.
+
+## Sound
+
+Every sound is synthesized by `tools/art/make_sounds.py`, which needs numpy and an `ffmpeg` with libvorbis. The result is the same on every run. `tools/art/sound_report.py sheet.png` prints loudness, peak, crest factor, spectral centroid and decay for each sound and draws waveforms and spectrograms.
+
+```
+.tools/venv/bin/python tools/art/make_sounds.py
+.tools/bin/godot --headless --path game --import
+.tools/bin/godot --headless --path game --script res://dev/sound_check.gd
+```
+
+`game/autoload/sound.gd` maps events to buses and priorities. `Sound.play(event, strength, position)` places a sound from the camera's view of the table.
 
 ## Ray tracing
 

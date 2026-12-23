@@ -275,7 +275,7 @@ func vanish(then: Callable) -> void:
 	if _leaving:
 		return
 	_leaving = true
-	Sound.play("shuffle", 0.5)
+	Sound.play("gather", 0.8)
 	var t := create_tween()
 	t.tween_property(self, "modulate:a", 0.0, 0.2)
 	for i in _cards.size():

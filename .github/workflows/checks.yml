@@ -82,6 +82,9 @@ jobs:
         run: tools/check_game.sh
         env:
           JOBS: 8
+      - name: Check sounds, voice and saving
+        if: success() || failure()
+        run: tools/check_parts.sh
       - uses: actions/upload-artifact@v7
         if: failure()
         with:

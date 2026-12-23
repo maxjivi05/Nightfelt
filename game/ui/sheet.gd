@@ -59,6 +59,7 @@ func _init(title: String, width := 760.0, dismiss := true) -> void:
 
 func _ready() -> void:
 	add_to_group("sheets")
+	Sound.play("open")
 	body.minimum_size_changed.connect(_fit)
 	resized.connect(_fit)
 	for part in [_head, footer]:
@@ -125,6 +126,7 @@ func close() -> void:
 	if not is_in_group("sheets"):
 		return
 	remove_from_group("sheets")
+	Sound.play("close")
 	closed.emit()
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	mouse_behavior_recursive = Control.MOUSE_BEHAVIOR_DISABLED

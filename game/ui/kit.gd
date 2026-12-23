@@ -139,7 +139,7 @@ static func icon_button(icon: String, tip: String, size := 108) -> Button:
 
 static func _press_feel(b: Button) -> void:
 	b.button_down.connect(func():
-		Sound.play("click")
+		Sound.play("toggle" if b.toggle_mode else "tap")
 		Sound.buzz(8)
 		b.pivot_offset = b.size * 0.5
 		b.create_tween().tween_property(b, "scale", Vector2.ONE * 0.96, 0.06))
