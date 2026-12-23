@@ -176,7 +176,7 @@ func apply_theme() -> void:
 
 func frame(view: Vector2, table_only := false) -> void:
 	_view = view
-	portrait = view.y > view.x
+	portrait = view.y * 1.2 > view.x
 	var aspect := view.x / view.y
 	if portrait:
 		half = Vector2(3.15, clampf(3.15 / aspect * 0.70, 3.5, 5.0))

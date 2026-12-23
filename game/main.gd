@@ -44,6 +44,7 @@ func _ready() -> void:
 	Kit.pill(fps)
 	layer.add_child(fps)
 	get_viewport().size_changed.connect(_resize)
+	Desk.framed.connect(_scale_ui)
 	_resize()
 	Online.seated.connect(_on_seated)
 	Online.fed.connect(_on_fed)
@@ -65,9 +66,13 @@ func _ready() -> void:
 
 func _scale_ui() -> void:
 	var dpi := DisplayServer.screen_get_dpi()
-	if OS.has_feature("mobile") and dpi > 0:
-		var short := minf(DisplayServer.window_get_size().x, DisplayServer.window_get_size().y) / dpi
+	if dpi <= 0:
+		return
+	var short := minf(DisplayServer.window_get_size().x, DisplayServer.window_get_size().y) / dpi
+	if OS.has_feature("mobile"):
 		get_window().content_scale_factor = clampf(2.9 / maxf(short, 0.1), 0.62, 1.0)
+	elif Desk.windowed():
+		get_window().content_scale_factor = clampf(6.0 / maxf(short, 0.1), 0.76, 1.0)
 
 
 func _resize() -> void:
@@ -236,17 +241,31 @@ func _offer(title: String, action: String, yes: Callable, no: Callable) -> void:
 	get_tree().get_first_node_in_group("top").add_child(Banner.new(title, action, yes, no))
 
 
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("ui_cancel"):
+		get_viewport().set_input_as_handled()
+		var owner := get_viewport().gui_get_focus_owner()
+		if hud or not get_tree().get_nodes_in_group("sheets").is_empty():
+			_back()
+		elif owner:
+			owner.release_focus()
+
+
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
-		var now := Time.get_ticks_msec()
-		if now - _backed < 250:
-			return
-		_backed = now
-		var sheets := get_tree().get_nodes_in_group("sheets")
-		if not sheets.is_empty():
-			sheets[-1].back()
-			return
-		if hud:
-			hud._open_menu()
-		elif home:
-			get_tree().quit()
+		_back()
+
+
+func _back() -> void:
+	var now := Time.get_ticks_msec()
+	if now - _backed < 250:
+		return
+	_backed = now
+	var sheets := get_tree().get_nodes_in_group("sheets")
+	if not sheets.is_empty():
+		sheets[-1].back()
+		return
+	if hud:
+		hud._open_menu()
+	elif home:
+		get_tree().quit()

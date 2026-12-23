@@ -35,6 +35,8 @@ var dice: Array[Dice3D] = []
 var peeking := false
 var mismatches := 0
 var hint_card := []
+var cursor := -1
+var _perch := 0
 
 var _hands: Array = []
 var _trick: Array = []
@@ -353,6 +355,7 @@ func _lapse() -> void:
 
 
 func _stand_down() -> void:
+	cursor = -1
 	human = false
 	hint_card = []
 	selected.clear()
@@ -520,7 +523,7 @@ func hand_metrics(count: int) -> Dictionary:
 	var tall := world.portrait
 	var rows := 2 if tall and count > 11 else 1
 	var width := (236.0 if rows == 1 else 206.0) if tall else 196.0
-	var room := v.x - (70.0 if tall else 790.0)
+	var room := v.x - 70.0 if tall else maxf(v.x - 790.0, v.x * 0.62)
 	var per_row := ceili(count / float(rows))
 	if per_row < 5:
 		width *= 1.12
@@ -528,7 +531,7 @@ func hand_metrics(count: int) -> Dictionary:
 	return {"rows": rows, "width": width, "step": step, "per_row": per_row, "height": width * Card3D.SIZE.y / Card3D.SIZE.x}
 
 
-func _hand_spot(index: int, count: int, raised: bool) -> Dictionary:
+func _hand_spot(index: int, count: int, raise: float) -> Dictionary:
 	var m := hand_metrics(count)
 	var row: int = index / m.per_row
 	var column: int = index % m.per_row
@@ -539,7 +542,7 @@ func _hand_spot(index: int, count: int, raised: bool) -> Dictionary:
 		base -= (1 - row) * m.height * 0.46
 	var bow: float = pow(u / maxf(in_row, 6.0) * 2.0, 2.0) * 26.0
 	var tilt: float = u / maxf(in_row, 6.0) * 0.20
-	var at := Vector2(_ui.get_center().x + u * m.step, base + bow - (m.height * 0.15 if raised else 0.0))
+	var at := Vector2(_ui.get_center().x + u * m.step, base + bow - m.height * raise)
 	return {"at": at, "width": m.width, "tilt": tilt, "order": index}
 
 
@@ -627,7 +630,7 @@ func place(time := 0.34, only: Array = [], lift := 0.0, stagger := 0.0) -> void:
 				c.set_cover(9.0 if last or ids[i] in selected and ids[i + 1] not in selected or _dragging and ids[i + 1] == _pressed_card else (metric.step / metric.width - 0.5) * Card3D.SIZE.x)
 				if id == _pressed_card and _dragging:
 					continue
-				var s := _hand_spot(i, ids.size(), id in selected)
+				var s := _hand_spot(i, ids.size(), (0.15 if id in selected else 0.0) + ((0.1 if Desk.keys else 0.06) if id == cursor else 0.0))
 				if _is_blind():
 					c.set_held(true)
 					var t := world.hold_transform(s.at, s.width, s.tilt, s.order)
@@ -1323,7 +1326,8 @@ func _refresh_legal() -> void:
 	if is_dice():
 		for i in dice.size():
 			var state: int = view.dice_state[i] if i < view.dice_state.size() else 0
-			dice[i].set_glow(1.0 if state == 1 else (0.5 if i in hint_card else 0.0))
+			var glow := 1.0 if state == 1 else (0.55 if i in hint_card or i in selected and state == 0 else 0.0)
+			dice[i].set_glow(minf(glow + (0.35 if i == cursor and Desk.keys else 0.0), 1.0))
 		return
 	if _hands.is_empty():
 		return
@@ -1336,6 +1340,8 @@ func _refresh_legal() -> void:
 			c.set_glow(Color(0.45, 0.9, 0.62, 1.0))
 		elif id in selected:
 			c.set_glow(Color(1.0, 0.72, 0.28, 0.9))
+		elif id == cursor and Desk.keys:
+			c.set_glow(Color(0.82, 0.88, 1.0, 0.75))
 		else:
 			c.set_glow(Color.TRANSPARENT)
 
@@ -1380,7 +1386,7 @@ func card_at(point: Vector2) -> int:
 		return -1
 	var ids: Array = _hands[ME]
 	for i in range(ids.size() - 1, -1, -1):
-		var s := _hand_spot(i, ids.size(), ids[i] in selected)
+		var s := _hand_spot(i, ids.size(), 0.15 if ids[i] in selected else 0.0)
 		var local: Vector2 = (point - s.at).rotated(-s.tilt)
 		var h: float = s.width * Card3D.SIZE.y / Card3D.SIZE.x
 		if absf(local.x) <= s.width * 0.5 and absf(local.y) <= h * 0.5:
@@ -1421,6 +1427,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			_pressed_card = -1 if is_dice() or peeking else card_at(event.position)
 		else:
 			_release(event.position)
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
+		if human and not is_dice() and not selected.is_empty() and _pressed_card < 0:
+			clear_selection()
+	elif event is InputEventMouseMotion and _pressed_card < 0 and event.button_mask == 0 and event.device != InputEvent.DEVICE_ID_EMULATION:
+		_hover(event.position)
 	elif event is InputEventMouseMotion and _pressed_card >= 0 and (event.button_mask & MOUSE_BUTTON_MASK_LEFT):
 		if not _dragging and event.position.distance_to(_press) > 22.0:
 			_dragging = true
@@ -1428,6 +1439,61 @@ func _unhandled_input(event: InputEvent) -> void:
 			Sound.play("slide", 0.4)
 		if _dragging:
 			_drag(event.position)
+
+
+func _aim(id: int) -> void:
+	if id == cursor:
+		return
+	var was := cursor
+	cursor = id
+	if is_dice():
+		_refresh_legal()
+		return
+	var moved := []
+	for c in [was, id]:
+		if c >= 0 and c in _hands[ME]:
+			moved.append(c)
+	if not moved.is_empty():
+		place(0.12, moved)
+	_refresh_legal()
+
+
+func _hover(point: Vector2) -> void:
+	var over := -1
+	if human and not peeking and not is_dice():
+		over = card_at(point)
+	_aim(over)
+	Input.set_default_cursor_shape(Input.CURSOR_POINTING_HAND if over >= 0 else Input.CURSOR_ARROW)
+
+
+func step(by: int) -> void:
+	if not human or peeking or view.phase == "roll" or limit() <= 0:
+		return
+	var row := []
+	if is_dice():
+		for i in 6:
+			if int(view.dice_state[i]) != 2:
+				row.append(i)
+		row.sort_custom(func(a, b): return dice[a].global_position.x < dice[b].global_position.x)
+	else:
+		row = _hands[ME]
+	if row.is_empty():
+		return
+	var at := row.find(cursor)
+	_perch = posmod(at + by, row.size()) if at >= 0 else clampi(_perch, 0, row.size() - 1)
+	_aim(row[_perch])
+
+
+func press() -> bool:
+	if not human or cursor < 0:
+		return false
+	if is_dice():
+		_keep(cursor)
+		return true
+	if cursor not in _hands[ME]:
+		return false
+	_tap(cursor)
+	return true
 
 
 func _drag(point: Vector2) -> void:
@@ -1469,20 +1535,7 @@ func _release(point: Vector2) -> void:
 					return
 			place(0.24, _hands[ME])
 			return
-		if not human:
-			return
-		if view.phase == "play" and not is_melding():
-			var move := {"type": "play", "cards": PackedInt32Array([id])}
-			if not engine.is_legal(move):
-				Sound.buzz(30)
-				note.emit(_why_not(id))
-				return
-			if id in selected or Config.get_value("play", "one_tap"):
-				submit(move)
-			else:
-				select(id)
-		elif limit() > 0:
-			select(id)
+		_tap(id)
 		return
 	if human:
 		var target := _table_target(point)
@@ -1495,6 +1548,23 @@ func _release(point: Vector2) -> void:
 				submit({"type": "buy"})
 		elif target.has("meld") and selected.size() == 1:
 			submit({"type": "lay_off", "a": target.meld, "cards": PackedInt32Array(selected)})
+
+
+func _tap(id: int) -> void:
+	if not human:
+		return
+	if view.phase == "play" and not is_melding():
+		var move := {"type": "play", "cards": PackedInt32Array([id])}
+		if not engine.is_legal(move):
+			Sound.buzz(30)
+			note.emit(_why_not(id))
+			return
+		if id in selected or Config.get_value("play", "one_tap"):
+			submit(move)
+		else:
+			select(id)
+	elif limit() > 0:
+		select(id)
 
 
 func _throw(id: int, point: Vector2) -> bool:
@@ -1676,8 +1746,11 @@ func _tap_die(point: Vector2) -> void:
 		if d < near:
 			near = d
 			best = i
-	if best < 0:
-		return
+	if best >= 0:
+		_keep(best)
+
+
+func _keep(best: int) -> void:
 	if best in selected:
 		selected.erase(best)
 	else:
@@ -1692,9 +1765,7 @@ func _tap_die(point: Vector2) -> void:
 		for e in engine.take_events():
 			_dice_event(e)
 	else:
-		for i in 6:
-			if int(view.dice_state[i]) != 2:
-				dice[i].set_glow(0.55 if i in selected else 0.0)
+		_refresh_legal()
 	selection_changed.emit()
 
 

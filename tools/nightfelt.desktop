@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Nightfelt
+Comment=Classic card and dice games
+Exec=nightfelt.x86_64
+Icon=nightfelt
+Categories=Game;CardGame;
+Terminal=false

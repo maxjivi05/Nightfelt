@@ -52,6 +52,14 @@ func _ready() -> void:
 		var b := Kit.icon_button(item[0], item[1])
 		b.pressed.connect(item[2])
 		_corner.add_child(b)
+	if Desk.windowed():
+		var out := Kit.icon_button("close", tr("Quit"))
+		out.pressed.connect(func(): get_tree().quit())
+		out.visible = Desk.full()
+		Desk.framed.connect(func():
+			out.visible = Desk.full()
+			_layout.call_deferred())
+		_corner.add_child(out)
 	add_child(_corner)
 	_panel = Kit.column(22)
 	add_child(_panel)
@@ -86,7 +94,7 @@ func _layout() -> void:
 	var w := minf(v.x - 80, 900)
 	_panel.custom_minimum_size.x = w
 	_panel.reset_size()
-	_panel.position = Vector2((v.x - w) * 0.5, v.y - m.w - _panel.size.y - (150 if v.y > v.x else 34))
+	_panel.position = Vector2((v.x - w) * 0.5, v.y - m.w - _panel.size.y - (150 if world.portrait else 34))
 
 
 func _current() -> int:
@@ -99,7 +107,7 @@ func _process(delta: float) -> void:
 		return
 	_at = lerpf(_at, _goal, 1.0 - exp(-delta * 9.0))
 	var v := get_viewport_rect().size
-	var tall := v.y > v.x
+	var tall := world.portrait
 	var width := v.x * 0.60 if tall else v.y * 0.40
 	var center := Vector2(v.x * 0.5, v.y * (0.45 if tall else 0.445))
 	if tall:
@@ -131,7 +139,7 @@ func _gui_input(event: InputEvent) -> void:
 		elif _drag_from >= 0:
 			var v := get_viewport_rect().size
 			if not _moved:
-				var step := v.x * (0.28 if v.y > v.x else 0.12)
+				var step := v.x * (0.28 if world.portrait else 0.12)
 				var off: float = event.position.x - v.x * 0.5
 				if absf(off) > step:
 					_goal = clampf(roundf(_goal) + signf(off), 0, Games.ORDER.size() - 1)
@@ -155,11 +163,18 @@ func _gui_input(event: InputEvent) -> void:
 		step_by(1 if event.button_index == MOUSE_BUTTON_WHEEL_DOWN else -1)
 
 
-func _unhandled_key_input(event: InputEvent) -> void:
-	if event.is_action_pressed("ui_left"):
+func _unhandled_input(event: InputEvent) -> void:
+	if _leaving or Desk.scope():
+		return
+	if event.is_action_pressed("ui_left", true):
 		step_by(-1)
-	elif event.is_action_pressed("ui_right"):
+	elif event.is_action_pressed("ui_right", true):
 		step_by(1)
+	elif event.is_action_pressed("ui_accept"):
+		_setup()
+	else:
+		return
+	get_viewport().set_input_as_handled()
 
 
 func step_by(n: int) -> void:

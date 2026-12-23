@@ -27,6 +27,7 @@ var voice: Voice
 var _mic: Button
 var _sitting := {}
 var _left := -1
+var _shortcuts := {}
 
 const TONES := [Color("d8a650"), Color("6f9ee8"), Color("79cfa0"), Color("e0828a"), Color("b492dd")]
 
@@ -63,20 +64,25 @@ func _ready() -> void:
 		_chat.pressed.connect(func():
 			Kit.badge(_chat, 0)
 			Kit.open(ChatSheet.new()))
+		_shortcut(_chat, KEY_C)
 		_corner.add_child(_chat)
 		var smile := Kit.icon_button("smile", tr("Reactions"))
 		smile.pressed.connect(func(): Kit.open(ReactSheet.new()))
+		_shortcut(smile, KEY_R)
 		_corner.add_child(smile)
 		_mic = Kit.icon_button("mic", tr("Voice chat"))
 		_mic.pressed.connect(_toggle_mic)
+		_shortcut(_mic, KEY_M)
 		_corner.add_child(_mic)
 	if not game.is_dice():
 		var sort := Kit.icon_button("sort", tr("Sort hand"))
 		sort.pressed.connect(game.resort)
+		_shortcut(sort, KEY_S)
 		_corner.add_child(sort)
 	if Config.get_value("play", "hints") and game.net == null:
 		var h := Kit.icon_button("hint", tr("Hint"))
 		h.pressed.connect(_hint)
+		_shortcut(h, KEY_H)
 		_corner.add_child(h)
 	for s in game.seats:
 		var p := Plate.new()
@@ -211,6 +217,64 @@ func _update_board() -> void:
 		_next.text = tr("Waiting for the others") if ready else tr("Next hand")
 		if left >= 0:
 			_next.text += "  %d" % left
+
+
+func _input(event: InputEvent) -> void:
+	if _actions and event.is_action_pressed("ui_down") and not Desk.scope():
+		var owner := get_viewport().gui_get_focus_owner()
+		if owner and _actions.is_ancestor_of(owner):
+			owner.release_focus()
+			get_viewport().set_input_as_handled()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not get_tree().get_nodes_in_group("sheets").is_empty():
+		return
+	if event is InputEventKey and event.pressed and not event.echo and not event.ctrl_pressed and not event.alt_pressed and not event.meta_pressed:
+		if _shortcuts.has(event.keycode) and is_instance_valid(_shortcuts[event.keycode]) and not _shortcuts[event.keycode].disabled:
+			_shortcuts[event.keycode].pressed.emit()
+			get_viewport().set_input_as_handled()
+			return
+	if _panel or game.paused:
+		return
+	if event.is_action_pressed("ui_left", true):
+		game.step(-1)
+	elif event.is_action_pressed("ui_right", true):
+		game.step(1)
+	elif event.is_action_pressed("ui_up") and _reach():
+		_reach().grab_focus()
+	elif event.is_action_pressed("ui_accept"):
+		var enter: bool = event is InputEventKey and event.keycode in [KEY_ENTER, KEY_KP_ENTER]
+		var main := _main_action()
+		if main and (enter and game.limit() != 1 or game.cursor < 0 or game.is_dice() and enter):
+			main.pressed.emit()
+		else:
+			game.press()
+	else:
+		return
+	get_viewport().set_input_as_handled()
+
+
+func _reach() -> Button:
+	if _actions:
+		for b in _actions.get_children():
+			if not b.disabled:
+				return b
+	return null
+
+
+func _main_action() -> Button:
+	if _actions:
+		for b in _actions.get_children():
+			if b.has_meta("primary") and not b.disabled:
+				return b
+	return null
+
+
+func _shortcut(b: Button, key: Key) -> void:
+	_shortcuts[key] = b
+	if OS.has_feature("pc"):
+		b.tooltip_text = "%s (%s)" % [b.tooltip_text, OS.get_keycode_string(key)]
 
 
 func _process(_delta: float) -> void:
@@ -602,6 +666,8 @@ func _bid_panel() -> void:
 			var b := Kit.button(tr("Nil") if n == 0 else str(n), false, 38)
 			b.custom_minimum_size = Vector2(112, 104)
 			b.pressed.connect(_move.bind("bid", n))
+			if n == 3:
+				b.set_meta("primary", true)
 			grid.add_child(b)
 		c.add_child(grid)
 		if game.view.bids[2] >= 0:
@@ -687,6 +753,7 @@ func _suit_panel(title: String, open: Array, euchre := false) -> void:
 
 
 func _pop(p: Control) -> void:
+	p.add_to_group("choices")
 	add_child(p)
 	p.reset_size()
 	p.position = (get_viewport_rect().size - p.size) * 0.5
