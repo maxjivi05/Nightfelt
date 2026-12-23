@@ -3,9 +3,9 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 godot=${GODOT:-.tools/bin/godot}
 out=$PWD/$1
-size=${2:-640x643}
+size=${2:-293x637}
 mkdir -p "$out"
-"$godot" --path game --resolution "$size" --rendering-method mobile --rendering-driver metal --log-file "$out/log.txt" ++ out=x phone "shots=$out" server=http://127.0.0.1:9 > /dev/null 2>&1 &
+"$godot" --path game --rendering-method mobile --rendering-driver metal --log-file "$out/log.txt" ++ out=x phone "shots=$out" "size=$size" server=http://127.0.0.1:9 > /dev/null 2>&1 &
 pid=$!
 for _ in $(seq "${LIMIT:-240}"); do
 	kill -0 $pid 2> /dev/null || break

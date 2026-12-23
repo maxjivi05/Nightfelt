@@ -3,12 +3,14 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
 godot=${GODOT:-.tools/bin/godot}
-scons=${SCONS:-scons}
 team=${IOS_TEAM_ID:-TEAMID0000}
 if [ "$(uname)" = Darwin ]; then
+	scons=${SCONS:-scons}
 	jobs=$(sysctl -n hw.ncpu)
 else
+	scons=${SCONS:-$PWD/.tools/venv/bin/scons}
 	jobs=$(nproc)
+	export XDG_DATA_HOME=$PWD/.tools/share
 fi
 
 placeholder() {

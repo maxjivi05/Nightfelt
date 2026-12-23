@@ -37,18 +37,12 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: |
-            .tools/godot-cpp
-            .tools/opus-1.6.1
+            .tools
+            !.tools/dl
             .sconsign.dblite
             build/obj
-          key: ios-project-libraries-${{ env.GODOT_CPP_COMMIT }}-${{ hashFiles('SConstruct', 'tools/fetch_opus.sh', 'core/src/**', 'extension/**') }}
-          restore-keys: ios-project-libraries-${{ env.GODOT_CPP_COMMIT }}-
-      - uses: actions/cache@v6
-        with:
-          path: |
-            .tools/bin
-            ~/.local/share/godot/export_templates
-          key: ios-project-godot-${{ env.GODOT_VERSION }}
+          key: ios-project-${{ hashFiles('tools/setup.sh', 'tools/fetch_opus.sh') }}-${{ hashFiles('SConstruct', 'core/src/**', 'extension/**') }}
+          restore-keys: ios-project-${{ hashFiles('tools/setup.sh', 'tools/fetch_opus.sh') }}-
       - uses: actions/cache@v6
         with:
           path: |
@@ -56,23 +50,7 @@ jobs:
             game/**/*.import
           key: ios-project-import-${{ env.GODOT_VERSION }}-${{ hashFiles('game/**/*.import', 'game/textures/**', 'game/shaders/**', 'game/icons/**', 'game/sounds/**', 'game/icon.png') }}
       - name: Tools
-        run: |
-          pipx install scons
-          if [ ! -d .tools/godot-cpp/.git ]; then
-            git clone -q https://github.com/godotengine/godot-cpp .tools/godot-cpp
-            git -C .tools/godot-cpp checkout -q "$GODOT_CPP_COMMIT"
-          fi
-          templates=$HOME/.local/share/godot/export_templates/4.8.stable
-          if [ ! -f "$templates/ios.zip" ]; then
-            mkdir -p .tools/bin "$templates"
-            curl -fsSL --retry 4 -o "$RUNNER_TEMP/godot.zip" "$DOWNLOADS/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
-            curl -fsSL --retry 4 -o "$RUNNER_TEMP/templates.tpz" "$DOWNLOADS/Godot_v${GODOT_VERSION}_export_templates.tpz"
-            echo "3b56f9fe8f0ea24c9af9ed820d6f7897664aef4aa0fba5fa8cfc2ed6022782bba1a7a1ca69b940e680b0e942b3e154c651db1609c9eb9c96f31f2fad8352193b  $RUNNER_TEMP/godot.zip" | sha512sum -c --quiet
-            echo "1a9f118018565249d83751c9278940b08c1c00bf5c02951a55741a122cefed497fe7178832ec3818b3887f7adab03b0e4f07b0526080325292d2a08679f7e307  $RUNNER_TEMP/templates.tpz" | sha512sum -c --quiet
-            unzip -q "$RUNNER_TEMP/godot.zip" -d .tools/bin
-            mv ".tools/bin/Godot_v${GODOT_VERSION}_linux.x86_64" .tools/bin/godot
-            unzip -qj "$RUNNER_TEMP/templates.tpz" templates/ios.zip templates/version.txt -d "$templates"
-          fi
+        run: tools/setup.sh ios
       - name: Libraries for the editor
         run: tools/build_ios.sh host
       - name: Xcode projects
