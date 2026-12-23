@@ -9,7 +9,8 @@ linux) preset=Linux binary=nightfelt.x86_64 extra=() ;;
 windows) preset=Windows binary=Nightfelt.exe extra=(use_mingw=yes) ;;
 *) echo "unknown platform $platform" >&2; exit 2 ;;
 esac
-tools/fetch_opus.sh > /dev/null
+tools/setup.sh "$platform"
+export XDG_DATA_HOME=$PWD/.tools/share
 tools/refresh_shaders.sh
 "$scons" platform="$platform" arch=x86_64 target=template_release api_version=4.7 -j"$(nproc)" -s "${extra[@]}"
 out=build/$platform

@@ -1,0 +1,91 @@
+name: Build
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux
+            name: Linux
+            archive: nightfelt-linux.tar.gz
+          - platform: windows
+            name: Windows
+            archive: nightfelt-windows.zip
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            .tools
+            !.tools/dl
+            game/.godot/imported
+          key: build-${{ matrix.platform }}-${{ hashFiles('tools/setup.sh', 'tools/fetch_opus.sh') }}-${{ hashFiles('game/textures/**', 'game/shaders/**') }}
+          restore-keys: build-${{ matrix.platform }}-${{ hashFiles('tools/setup.sh', 'tools/fetch_opus.sh') }}-
+      - name: Install MinGW-w64
+        if: matrix.platform == 'windows'
+        run: sudo apt-get update -q && sudo apt-get install -qy g++-mingw-w64-x86-64-posix
+      - name: Build
+        run: tools/build_desktop.sh ${{ matrix.platform }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nightfelt-${{ matrix.platform }}
+          path: build/${{ matrix.archive }}
+          if-no-files-found: error
+          compression-level: 0
+
+  android:
+    name: Android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE != '' }}
+      HAS_FIREBASE: ${{ secrets.GOOGLE_SERVICES != '' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/cache@v6
+        with:
+          path: |
+            .tools
+            !.tools/dl
+            !.tools/debug.keystore
+            !.tools/config
+            game/.godot/imported
+            ~/.gradle/caches
+          key: build-android-${{ hashFiles('tools/setup.sh', 'tools/fetch_opus.sh', 'push/build.gradle') }}-${{ hashFiles('game/textures/**', 'game/shaders/**') }}
+          restore-keys: build-android-${{ hashFiles('tools/setup.sh', 'tools/fetch_opus.sh', 'push/build.gradle') }}-
+      - name: Install the Android SDK packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;30.0.16248370" "platforms;android-36" "build-tools;36.1.0" > /dev/null
+      - name: Restore the signing key
+        if: env.HAS_KEYSTORE == 'true'
+        run: mkdir -p .tools && base64 -d <<< "$ANDROID_KEYSTORE" > .tools/debug.keystore
+        env:
+          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+      - name: Restore the Firebase settings
+        if: env.HAS_FIREBASE == 'true'
+        run: printf '%s' "$GOOGLE_SERVICES" > push/google-services.json
+        env:
+          GOOGLE_SERVICES: ${{ secrets.GOOGLE_SERVICES }}
+      - name: Build
+        run: tools/build_android.sh release
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nightfelt-android
+          path: build/nightfelt-release.apk
+          if-no-files-found: error
+          compression-level: 0
