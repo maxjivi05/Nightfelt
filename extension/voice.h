@@ -12,6 +12,7 @@ class VoiceCodec : public RefCounted {
 	GDCLASS(VoiceCodec, RefCounted)
 
 public:
+	static bool use_voice_session(bool on);
 	void set_rate(int rate);
 	void set_wary(bool value);
 	void feed(const PackedVector2Array &mic, const PackedVector2Array &speaker);
