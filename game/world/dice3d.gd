@@ -103,7 +103,7 @@ func settle(face: int, at: Vector3, turn: float) -> void:
 	transform = Transform3D(Basis(Quaternion(Vector3.UP, turn) * rotation_for(face)), at + Vector3.UP * SIZE * 0.5)
 
 
-func slide(at: Vector3, time := 0.3, lift := 0.16) -> void:
+func slide(at: Vector3, time := 0.3, lift := 0.16) -> Tween:
 	if _tween:
 		_tween.kill()
 	_goal = at
@@ -114,6 +114,11 @@ func slide(at: Vector3, time := 0.3, lift := 0.16) -> void:
 		var e := 1.0 - pow(1.0 - t, 3.0)
 		position = from.lerp(to, e) + Vector3.UP * sin(t * PI) * lift
 	, 0.0, 1.0, time)
+	return _tween
+
+
+func _strike(fall: float) -> void:
+	Sound.play("dice_felt", clampf(fall / 6.0, 0.08, 1.2), global_position)
 
 
 func throw(from: Vector3, at: Vector3, face: int, turn: float, time: float, rng: RandomNumberGenerator) -> Tween:
@@ -141,10 +146,11 @@ func throw(from: Vector3, at: Vector3, face: int, turn: float, time: float, rng:
 					y = lerpf(from.y, 0.0, k * k) + 0.25 * sin(k * PI)
 				if i > landed[0]:
 					landed[0] = i
-					Sound.play("dice", [1.0, 1.0, 0.6, 0.35][i])
+					_strike((4.0 * heights[i - 1] if i > 1 else 2.0 * from.y + 0.25 * PI) / ((hops[i] - hops[i - 1]) * time))
 		var left := pow(1.0 - t, 1.8)
 		var q := Quaternion(axis, -spins * left) * Quaternion(wobble, 2.4 * left) * last
 		var corner := absf(sin(spins * left * 2.0)) * 0.2 * SIZE * minf(left * 6.0, 1.0)
 		transform = Transform3D(Basis(q.normalized()), Vector3(lerpf(from.x, at.x, run), y + SIZE * 0.5 + corner, lerpf(from.z, at.z, run)))
 	, 0.0, 1.0, time)
+	_tween.tween_callback(func(): _strike(4.0 * heights[3] / ((hops[4] - hops[3]) * time)))
 	return _tween

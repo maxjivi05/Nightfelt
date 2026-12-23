@@ -158,7 +158,7 @@ func _table() -> void:
 		for state in ["normal", "hover", "pressed", "focus"]:
 			b.add_theme_stylebox_override(state, Kit.box(Color(Kit.RAISED, 0.6), 20, Kit.BRASS if on else Color.TRANSPARENT, 6, Vector2(12, 12)))
 		b.pressed.connect(func():
-			Sound.play("click")
+			Sound.play("tap")
 			Config.put("table", "back", i)
 			_open.call_deferred("table"))
 		backs.add_child(b)
@@ -175,7 +175,9 @@ func _play() -> void:
 	_choice(tr("Playing a card"), "play", "one_tap", [[tr("Tap twice"), 0], [tr("Tap once"), 1]])
 	_choice(tr("Turn timer"), "play", "clock", Games.clocks())
 	_choice(tr("Hints"), "play", "hints", [[tr("On"), 1], [tr("Off"), 0]])
-	_choice(tr("Sound"), "play", "sound", [[tr("Off"), 0.0], [tr("Low"), 0.4], [tr("Full"), 0.8]])
+	var volumes := [[tr("Off"), 0.0], [tr("Low"), 0.4], [tr("Full"), 0.8]]
+	_choice(tr("Effects"), "play", "sound", volumes)
+	_choice(tr("Ambience"), "play", "ambience", volumes)
 	if OS.has_feature("mobile"):
 		_choice(tr("Vibration"), "play", "haptics", [[tr("On"), 1], [tr("Off"), 0]])
 	_section.add_child(_rule())

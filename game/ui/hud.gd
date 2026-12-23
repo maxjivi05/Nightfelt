@@ -137,6 +137,7 @@ func _join_in() -> void:
 	voice.changed.connect(_show_mic)
 	voice.refused.connect(Kit.toast)
 	voice.talking.connect(func(seat, on):
+		Sound.talking(seat, on)
 		if seat >= 0 and seat < plates.size():
 			plates[seat].talking = on)
 	game.net.changed.connect(_hush)
@@ -148,6 +149,7 @@ func _join_in() -> void:
 			return
 		Kit.badge(_chat, game.net.unread)
 		if not line.mine and line.seat > 0:
+			Sound.play("message")
 			plates[line.seat].say(line.text if line.text.length() < 30 else line.text.left(28).strip_edges() + "…", 0, _low(line.seat)))
 	game.state_changed.connect(func():
 		if _board and not game.view.hand_over:
@@ -286,7 +288,7 @@ func _process(_delta: float) -> void:
 	if left != _left:
 		_left = left
 		if game.human and left > 0 and left <= 5:
-			Sound.play("click", 0.6)
+			Sound.play("tick")
 
 
 func layout() -> void:
@@ -543,7 +545,7 @@ func _show_actions(list: Array) -> void:
 
 func _on_turn() -> void:
 	_clear()
-	Sound.play("turn", 0.7)
+	Sound.play("turn")
 	Sound.buzz(18)
 	refresh()
 	_offer()
@@ -844,8 +846,10 @@ func _summary() -> void:
 	if _board and is_instance_valid(_board):
 		_board.close()
 	if over and game.witnessed:
-		Sound.play("win" if won else "lose")
+		Sound.play("match_won" if won else "match_lost")
 		_record(won)
+	elif not over:
+		Sound.play("hand_won" if _took_hand(view.hand_scores) else "hand_lost")
 	var heading := tr("You win") if won else (tr("%s wins") % (tr("The other side") if teams else game.people[view.winners[0]].name) if over and not view.winners.is_empty() else (tr("Hand %d") % view.hand_no))
 	var sheet := Sheet.new(heading, 860, false)
 	if won:
@@ -908,6 +912,12 @@ func _summary() -> void:
 
 
 signal rematch
+
+
+func _took_hand(points: Array) -> bool:
+	if points.is_empty():
+		return true
+	return points[0] <= points.min() if game.kind in ["hearts", "shanghai"] else points[0] >= points.max()
 
 
 func _result_note(view: Dictionary) -> String:

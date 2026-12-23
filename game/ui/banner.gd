@@ -27,7 +27,7 @@ func _init(title: String, action: String, yes: Callable, no: Callable) -> void:
 func _ready() -> void:
 	_place()
 	get_viewport().size_changed.connect(_place)
-	Sound.play("turn", 0.7)
+	Sound.play("invite")
 	modulate.a = 0.0
 	create_tween().tween_property(self, "modulate:a", 1.0, 0.18)
 

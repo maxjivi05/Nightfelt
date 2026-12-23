@@ -55,7 +55,7 @@ func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		accept_event()
 		if not event.pressed and _has_point(event.position):
-			Sound.play("click")
+			Sound.play("tap")
 			tapped.emit()
 
 
@@ -112,6 +112,7 @@ func say(text: String, kind: int, below: bool) -> void:
 
 
 func react(which: int, below: bool) -> void:
+	Sound.play("react")
 	_pop(Kit.picture(load("res://icons/react_%s.png" % Online.REACTIONS[which]), 110), Color(Kit.RAISED, 0.97), below, 2.2)
 
 
