@@ -32,6 +32,8 @@ layout(set = 0, binding = 7) uniform accelerationStructureEXT scene;
 #endif
 
 const float FAR = 1e9;
+const float GROUND = -3.2;
+const float RIM = 0.77;
 
 float ign(vec2 p) {
 	return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
@@ -51,6 +53,77 @@ vec3 local_dir(Box b, vec3 d) {
 	return vec3(dot(b.r0.xyz, d), dot(b.r1.xyz, d), dot(b.r2.xyz, d));
 }
 
+vec3 world_normal(Box b, vec3 n) {
+	return normalize(n.x * b.r0.xyz + n.y * b.r1.xyz + n.z * b.r2.xyz);
+}
+
+float root(float a, float half_b, float c) {
+	float h = half_b * half_b - a * c;
+	return h < 0.0 || a < 1e-9 ? -1.0 : (-half_b - sqrt(h)) / a;
+}
+
+float hit_die(Box b, vec3 lo, vec3 ld, float t0, out vec3 lp) {
+	float r = b.size.w;
+	vec3 inner = b.size.xyz - r;
+	vec3 q = abs(lo) - inner;
+	lp = lo;
+	if (length(max(q, 0.0)) < r)
+		return 1e-4;
+	vec3 p = lo + ld * max(t0, 0.0);
+	vec3 s = mix(vec3(-1.0), vec3(1.0), greaterThanEqual(p, vec3(0.0)));
+	vec3 e = p * s - inner;
+	e = max(e, e.yzx);
+	float t = FAR;
+	if (t0 > 0.0 && min(min(e.x, e.y), e.z) < 0.0) {
+		t = t0;
+	} else {
+		vec3 rd = ld * s;
+		vec3 ro = lo * s;
+		vec3 oc = ro - inner;
+		vec3 dd = rd * rd;
+		vec3 oo = oc * oc;
+		vec3 od = oc * rd;
+		float r2 = r * r;
+		float k = root(dd.x + dd.y + dd.z, od.x + od.y + od.z, oo.x + oo.y + oo.z - r2);
+		if (k > 0.0)
+			t = k;
+		k = root(dd.y + dd.z, od.y + od.z, oo.y + oo.z - r2);
+		if (k > 0.0 && k < t && abs(ro.x + rd.x * k) < inner.x)
+			t = k;
+		k = root(dd.x + dd.z, od.x + od.z, oo.x + oo.z - r2);
+		if (k > 0.0 && k < t && abs(ro.y + rd.y * k) < inner.y)
+			t = k;
+		k = root(dd.x + dd.y, od.x + od.y, oo.x + oo.y - r2);
+		if (k > 0.0 && k < t && abs(ro.z + rd.z * k) < inner.z)
+			t = k;
+		vec3 face = (b.size.xyz - ro) / mix(rd, vec3(1e-9), equal(rd, vec3(0.0)));
+		for (int i = 0; i < 3; ++i) {
+			vec3 at = abs(ro + rd * face[i]) - inner;
+			at[i] = 0.0;
+			if (rd[i] < 0.0 && face[i] > 0.0 && face[i] < t && max(max(at.x, at.y), at.z) <= 0.0)
+				t = face[i];
+		}
+	}
+	lp = lo + ld * t;
+	return t;
+}
+
+float hit_card(Box b, vec3 lo, vec3 ld, float t0, out vec3 lp) {
+	lp = lo + ld * t0;
+	if (t0 < 1e-4)
+		return FAR;
+	float r = b.size.w;
+	vec2 inner = b.size.xz - r;
+	vec2 q = abs(lp.xz) - inner;
+	if (length(max(q, 0.0)) <= r + 1e-4)
+		return t0;
+	vec2 c = inner * mix(vec2(-1.0), vec2(1.0), greaterThanEqual(lp.xz, vec2(0.0)));
+	vec2 oc = lo.xz - c;
+	float t = root(dot(ld.xz, ld.xz), dot(oc, ld.xz), dot(oc, oc) - r * r);
+	lp = lo + ld * t;
+	return t > t0 && abs(lp.y) <= b.size.y ? t : FAR;
+}
+
 float hit_box(Box b, vec3 o, vec3 d, float limit, out vec3 n, out vec3 lp) {
 	vec3 lo = local_point(b, o);
 	vec3 ld = local_dir(b, d);
@@ -61,50 +134,52 @@ float hit_box(Box b, vec3 o, vec3 d, float limit, out vec3 n, out vec3 lp) {
 	vec3 hi3 = max(a, c);
 	float t0 = max(max(lo3.x, lo3.y), lo3.z);
 	float t1 = min(min(hi3.x, hi3.y), hi3.z);
-	if (t1 < max(t0, 0.0) || t0 > limit || t0 < 1e-4)
+	if (t1 < max(t0, 0.0) || t0 > limit)
 		return FAR;
-	lp = lo + ld * t0;
-	vec2 q = abs(lp.xz) - b.size.xz + b.size.w;
-	if (length(max(q, 0.0)) > b.size.w + 1e-4)
-		return FAR;
-	vec3 axis = step(vec3(t0 - 1e-6), lo3) * -sign(ld);
-	n = normalize(axis.x * b.r0.xyz + axis.y * b.r1.xyz + axis.z * b.r2.xyz);
-	return t0;
+	if ((b.look.z & 1) == 1) {
+		float t = hit_die(b, lo, ld, t0, lp);
+		vec3 inner = b.size.xyz - b.size.w;
+		n = world_normal(b, lp - clamp(lp, -inner, inner) + vec3(0.0, 1e-7, 0.0));
+		return t;
+	}
+	float t = hit_card(b, lo, ld, t0, lp);
+	n = world_normal(b, t > t0 ? vec3(lp.x, 0.0, lp.z) : step(vec3(t0 - 1e-6), lo3) * -sign(ld));
+	return t;
+}
+
+bool near_box(Box b, vec3 o, vec3 d) {
+	vec3 to = b.info.xyz - o;
+	float along = dot(to, d);
+	return dot(to, to) - along * along <= b.info.w;
 }
 
 int nearest_box(vec3 o, vec3 d, float limit, int skip, out float t, out vec3 n, out vec3 lp) {
 	int found = -1;
+	vec3 n2;
+	vec3 l2;
 	t = limit;
 #ifdef HARDWARE
 	rayQueryEXT rq;
 	rayQueryInitializeEXT(rq, scene, gl_RayFlagsNoneEXT, 0xFF, o, 1e-4, d, limit);
 	while (rayQueryProceedEXT(rq)) {
 		int i = rayQueryGetIntersectionInstanceCustomIndexEXT(rq, false);
-		if (i == skip)
+		if (i == skip || i == found)
 			continue;
-		vec3 n2;
-		vec3 l2;
 		float k = hit_box(boxes[i], o, d, t, n2, l2);
 		if (k < t) {
 			t = k;
 			n = n2;
 			lp = l2;
 			found = i;
-			rayQueryConfirmIntersectionEXT(rq);
+			if ((boxes[i].look.z & 1) == 0)
+				rayQueryConfirmIntersectionEXT(rq);
 		}
 	}
 #else
 	for (int i = 0; i < P.counts.x; ++i) {
-		if (i == skip)
+		if (i == skip || !near_box(boxes[i], o, d))
 			continue;
-		Box b = boxes[i];
-		vec3 to = b.info.xyz - o;
-		float along = dot(to, d);
-		if (dot(to, to) - along * along > b.info.w)
-			continue;
-		vec3 n2;
-		vec3 l2;
-		float k = hit_box(b, o, d, t, n2, l2);
+		float k = hit_box(boxes[i], o, d, t, n2, l2);
 		if (k < t) {
 			t = k;
 			n = n2;
@@ -117,10 +192,22 @@ int nearest_box(vec3 o, vec3 d, float limit, int skip, out float t, out vec3 n, 
 }
 
 bool any_box(vec3 o, vec3 d, float limit, int skip) {
-	float t;
 	vec3 n;
 	vec3 lp;
-	return nearest_box(o, d, limit, skip, t, n, lp) >= 0;
+#ifdef HARDWARE
+	rayQueryEXT rq;
+	rayQueryInitializeEXT(rq, scene, gl_RayFlagsNoneEXT, 0xFF, o, 1e-4, d, limit + 1.0);
+	while (rayQueryProceedEXT(rq)) {
+		int i = rayQueryGetIntersectionInstanceCustomIndexEXT(rq, false);
+		if (i != skip && hit_box(boxes[i], o, d, limit, n, lp) < limit)
+			return true;
+	}
+#else
+	for (int i = 0; i < P.counts.x; ++i)
+		if (i != skip && near_box(boxes[i], o, d) && hit_box(boxes[i], o, d, limit, n, lp) < limit)
+			return true;
+#endif
+	return false;
 }
 
 float edge_offset(vec2 p) {
@@ -178,7 +265,7 @@ struct Surface {
 vec3 shade_hit(int box, vec3 lp, vec3 n, vec3 p) {
 	Box b = boxes[box];
 	vec3 c = vec3(0.86, 0.82, 0.74);
-	if (b.look.z == 0) {
+	if ((b.look.z & 1) == 0) {
 		vec2 uv = lp.xz / (b.size.xz * 2.0) + 0.5;
 		if (lp.y > 0.0)
 			c = b.look.w == 0 ? textureLod(faces, vec3(uv, float(b.look.x)), 1.5).rgb : c;
@@ -196,24 +283,42 @@ Surface primary(vec3 o, vec3 d) {
 	s.t = FAR;
 	s.n = vec3(0.0, 1.0, 0.0);
 	if (d.y < -1e-4) {
-		float t = (0.0 - o.y) / d.y;
-		vec3 p = o + d * t;
-		vec3 top = o + d * ((0.131 - o.y) / d.y);
-		if (edge_offset(top.xz) > 0.0 || edge_offset(p.xz) > 0.0) {
-			vec3 q = top;
-			for (int i = 0; i < 8; ++i) {
-				float h = max(rail_height(edge_offset(q.xz)), -0.4);
-				q = mix(q, o + d * ((h - o.y) / d.y), 0.7);
+		s.t = -o.y / d.y;
+		s.p = o + d * s.t;
+		float top = (0.134 - o.y) / d.y;
+		if (max(edge_offset((o + d * top).xz), edge_offset(s.p.xz)) > 0.0) {
+			float step_t = -0.036 / d.y;
+			float a = top;
+			float z = top;
+			bool struck = false;
+			for (int i = 0; i < 16 && !struck; ++i) {
+				a = z;
+				z += step_t;
+				vec3 p = o + d * z;
+				struck = p.y <= rail_height(edge_offset(p.xz));
 			}
-			if (edge_offset(q.xz) > 0.0) {
-				p = q;
-				t = dot(p - o, d);
-				s.n = rail_normal(p.xz);
-				s.gloss = 1.0;
+			if (struck) {
+				for (int i = 0; i < 7; ++i) {
+					float m = 0.5 * (a + z);
+					vec3 p = o + d * m;
+					if (p.y <= rail_height(edge_offset(p.xz)))
+						z = m;
+					else
+						a = m;
+				}
+				vec3 p = o + d * z;
+				if (edge_offset(p.xz) > 0.0) {
+					s.t = z;
+					s.p = p;
+					s.n = rail_normal(p.xz);
+					s.gloss = 1.0;
+				}
+			} else {
+				s.t = (GROUND - o.y) / d.y;
+				s.p = o + d * s.t;
+				s.box = -2;
 			}
 		}
-		s.t = t;
-		s.p = p;
 	}
 	float t;
 	vec3 n;
@@ -245,8 +350,8 @@ void main() {
 	vec3 o = P.view_to_world[3].xyz;
 	vec3 d = normalize(mat3(P.view_to_world) * vec3(ndc * P.lens.xy, -1.0));
 	Surface s = primary(o, d);
-	if (s.t > 100.0 || (s.box < 0 && s.p.y < -0.3)) {
-		imageStore(out_light, px, vec4(1.0));
+	if (s.t > 90.0) {
+		imageStore(out_light, px, vec4(1.0, 1.0, 0.0, 99.0));
 		imageStore(out_mirror, px, vec4(0.0));
 		imageStore(out_pos, px, vec4(0.0, -99.0, 0.0, 0.0));
 		return;
@@ -256,11 +361,18 @@ void main() {
 	float lit = 0.0;
 	float open = 0.0;
 	int rays = P.counts.z;
+	bool ground = s.box == -2;
 	for (int i = 0; i < rays; ++i) {
 		vec2 r = rand2(px, i);
 		float a = r.x * 6.2831853;
 		float q = sqrt(r.y) * P.lamp.w;
 		vec3 l = normalize(P.lamp.xyz + lf[0] * cos(a) * q + lf[1] * sin(a) * q);
+		if (ground) {
+			if (edge_offset(from.xz - l.xz * from.y / l.y) > RIM)
+				lit += 1.0;
+			open += 1.0;
+			continue;
+		}
 		if (dot(l, s.n) > 0.0 && !any_box(from, l, 12.0, s.box) && !rail_blocks(from, l))
 			lit += 1.0;
 		vec2 u = rand2(px, i + 31);
@@ -298,7 +410,8 @@ void main() {
 			}
 		}
 	}
-	imageStore(out_light, px, vec4(lit, open, s.gloss, 1.0));
+	int look = s.box >= 0 ? boxes[s.box].look.z : -1;
+	imageStore(out_light, px, vec4(lit, open, look < 0 ? 0.0 : float(1 + (look & 1)), s.t));
 	imageStore(out_mirror, px, mirror);
-	imageStore(out_pos, px, vec4(s.p, float(s.box + 2)));
+	imageStore(out_pos, px, vec4(s.p, ground ? 0.5 : look < 0 ? 1.0 : float(2 + (look >> 1))));
 }

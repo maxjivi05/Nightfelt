@@ -7,6 +7,7 @@ signal chatted(line: Dictionary)
 signal reacted(seat: int, which: int)
 signal invited(invite: Dictionary)
 signal invite_sent(id: String, how: String)
+signal called(room: String, invite: Dictionary)
 signal refused(why: String)
 signal complained(why: String, on: String)
 signal reported
@@ -19,6 +20,7 @@ const CODE := 5
 const LETTERS := "ACDEFGHJKMNPQRTUVWXY34679"
 const NICK := 18
 const LINE := 200
+const CALL_WAIT := 12.0
 
 var base := ""
 var path := "user://account.json"
@@ -46,6 +48,12 @@ var _last := {}
 var _seen := {}
 var _failed := 0
 var _saved := 0
+var _push: Object
+var _device := ""
+var _greeted := false
+var _befriending := false
+var _insisting := false
+var _call := ""
 
 
 func _ready() -> void:
@@ -65,6 +73,12 @@ func _ready() -> void:
 		if known is Dictionary and known.has("secret"):
 			me = known
 	_connect_me()
+	if Engine.has_singleton("InvitePush"):
+		_push = Engine.get_singleton("InvitePush")
+		_push.connect("answered", _on_answered)
+		_push.connect("token", _on_device)
+		_push.connect("opened", _on_opened)
+		_on_opened()
 
 
 func available() -> bool:
@@ -98,7 +112,9 @@ func _open(route: String) -> Wire:
 func _connect_me() -> void:
 	if not known() or (_line and _line.wanted):
 		return
+	_greeted = false
 	_line = _open("/v1/me")
+	_line.opened.connect(func(): _greeted = false)
 	_line.told.connect(_on_me)
 	_line.shut.connect(_on_me_shut)
 
@@ -127,16 +143,14 @@ func _notification(what: int) -> void:
 			_room.nudge()
 
 
-func _save() -> void:
-	var f := FileAccess.open(path + ".tmp", FileAccess.WRITE)
-	if f == null:
-		return
-	f.store_string(JSON.stringify(me))
-	f.close()
-	DirAccess.rename_absolute(ProjectSettings.globalize_path(path + ".tmp"), ProjectSettings.globalize_path(path))
+func _save() -> bool:
+	return Config.store_whole(path, JSON.stringify(me))
 
 
 func _forget() -> void:
+	_device = ""
+	if alerts():
+		_push.stop()
 	me = {}
 	friends = []
 	asks = []
@@ -282,6 +296,11 @@ func is_friend(id: String) -> bool:
 
 
 func is_blocked(id: String) -> bool:
+	var waiting: Array = me.get("blocks", []).filter(func(b): return b.id == id)
+	return waiting[-1].on if not waiting.is_empty() else _block_saved(id)
+
+
+func _block_saved(id: String) -> bool:
 	return blocked.any(func(b): return b.id == id)
 
 
@@ -291,7 +310,98 @@ func is_muted(id: String) -> bool:
 
 func say(message: Dictionary) -> bool:
 	_last = message
-	return _line != null and _line.send(message)
+	if _line == null or not _line.send(message):
+		return false
+	if message.t in ["add", "accept"]:
+		_befriending = true
+	return true
+
+
+func alerts() -> bool:
+	return _push != null and _push.available()
+
+
+func alerts_on() -> bool:
+	return alerts() and not quiet and _push.allowed()
+
+
+func set_alerts(on: bool) -> bool:
+	if not say({"t": "quiet", "on": not on}):
+		return false
+	quiet = not on
+	if on:
+		_insisting = true
+		_ask_alerts()
+	else:
+		_device = ""
+		_line.send({"t": "push", "device": ""})
+		_push.stop()
+	return true
+
+
+func suggest_alerts() -> void:
+	if not alerts() or quiet or _push.allowed() or me.has("asked"):
+		return
+	_ask_alerts()
+
+
+func _ask_alerts() -> void:
+	me.asked = true
+	_save()
+	_push.ask()
+
+
+func _on_answered(yes: bool) -> void:
+	if yes and not quiet:
+		_push.fetch()
+	elif _insisting:
+		_push.settings()
+	_insisting = false
+	changed.emit()
+
+
+func _on_device(device: String) -> void:
+	_device = device
+	_send_device()
+
+
+func _send_device() -> void:
+	if online() and _greeted and _device != "" and alerts_on():
+		_line.send({"t": "push", "device": _device})
+
+
+func _greet() -> void:
+	_greeted = true
+	if not alerts():
+		return
+	if not alerts_on():
+		_line.send({"t": "push", "device": ""})
+	elif _device == "":
+		_push.fetch()
+	else:
+		_send_device()
+
+
+func _on_opened() -> void:
+	var room: String = _push.take_room()
+	if room == "" or not known():
+		return
+	_call = room
+	if _greeted and online():
+		_answer_call()
+		return
+	await get_tree().create_timer(CALL_WAIT).timeout
+	if _call == room:
+		_call = ""
+		Kit.toast(explain("offline"))
+
+
+func _answer_call() -> void:
+	var room := _call
+	_call = ""
+	_seen[room] = true
+	var found := invites.filter(func(i): return i.room == room)
+	called.emit(room, found[0] if not found.is_empty() else {})
 
 
 func tell(message: Dictionary) -> bool:
@@ -320,9 +430,33 @@ func mute(id: String, on: bool) -> void:
 
 
 func block(id: String, on: bool) -> void:
-	say({"t": "block" if on else "unblock", "id": id})
+	me.get_or_add("blocks", []).append({"id": id, "on": on})
+	_save()
+	if me.blocks.size() == 1:
+		_send_block()
+	changed.emit()
 	if at_table():
 		tell({"t": "hide", "id": id, "on": on})
+
+
+func _send_block() -> void:
+	var waiting: Array = me.get("blocks", [])
+	if not waiting.is_empty() and _greeted and online():
+		_line.send({"t": "block" if waiting[0].on else "unblock", "id": waiting[0].id})
+
+
+func _next_block() -> void:
+	me.blocks.pop_front()
+	if me.blocks.is_empty():
+		me.erase("blocks")
+	_save()
+	_send_block()
+
+
+func _check_block() -> void:
+	var waiting: Array = me.get("blocks", [])
+	if not waiting.is_empty() and _block_saved(waiting[0].id) == waiting[0].on:
+		_next_block()
 
 
 func invite(id: String) -> void:
@@ -345,7 +479,9 @@ func send_voice(bytes: PackedByteArray) -> bool:
 	return voice_on and _room != null and _room.send_bytes(bytes)
 
 
-func explain(why: String) -> String:
+func explain(why: String, on := "") -> String:
+	if why == "full" and on in ["add", "accept", "block"]:
+		return tr("That list is full")
 	match why:
 		"offline":
 			return tr("Can't reach the server")
@@ -407,7 +543,17 @@ func _on_me(m: Dictionary) -> void:
 			asks = m.asks
 			blocked = m.blocked
 			invites = m.invites
+			if not _greeted:
+				_greet()
+				_send_block()
+			else:
+				_check_block()
 			changed.emit()
+			if _befriending:
+				_befriending = false
+				suggest_alerts()
+			if _call != "":
+				_answer_call()
 			for i in invites:
 				if not _seen.has(i.room):
 					_seen[i.room] = true
@@ -430,8 +576,12 @@ func _on_me(m: Dictionary) -> void:
 				var again := _last
 				get_tree().create_timer(1.0).timeout.connect(func():
 					if _line and _last == again:
-						_line.send(again))
+						_line.send(again)
+					_send_block())
 			else:
+				_befriending = false
+				if m.get("on", "") in ["block", "unblock"] and me.has("blocks"):
+					_next_block()
 				complained.emit(m.why, str(m.get("on", "")))
 
 

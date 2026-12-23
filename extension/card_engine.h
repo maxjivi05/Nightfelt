@@ -54,6 +54,7 @@ private:
 	Array history;
 	std::thread worker;
 	std::atomic<bool> busy{ false };
+	std::atomic<bool> stop{ false };
 	bool has_thought = false;
 	nf::Move answer;
 	nf::SearchStats stats;

@@ -14,7 +14,6 @@ var _start := 0.0
 var _moved := false
 var _panel: VBoxContainer
 var _title: Label
-var _line: Label
 var _play: Button
 var _resume: Button
 var _corner: HBoxContainer
@@ -56,12 +55,6 @@ func _ready() -> void:
 	add_child(_corner)
 	_panel = Kit.column(22)
 	add_child(_panel)
-	_line = Kit.label("", 38, Kit.IVORY.darkened(0.08))
-	_line.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_line.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.7))
-	_line.add_theme_constant_override("shadow_outline_size", 10)
-	_panel.add_child(_line)
 	var r := Kit.row(20)
 	r.alignment = BoxContainer.ALIGNMENT_CENTER
 	_panel.add_child(r)
@@ -78,7 +71,6 @@ func _ready() -> void:
 		_resume.text = tr("Resume %s") % Games.title(saved.engine.kind)
 	resized.connect(_layout)
 	_layout.call_deferred()
-	_name()
 
 
 func _count() -> void:
@@ -99,10 +91,6 @@ func _layout() -> void:
 
 func _current() -> int:
 	return clampi(roundi(_goal), 0, Games.ORDER.size() - 1)
-
-
-func _name() -> void:
-	_line.text = tr(Games.INFO[Games.ORDER[_current()]].line)
 
 
 func _process(delta: float) -> void:
@@ -153,7 +141,6 @@ func _gui_input(event: InputEvent) -> void:
 			else:
 				_goal = clampf(roundf(_goal), 0, Games.ORDER.size() - 1)
 			_drag_from = -1.0
-			_name()
 	elif event is InputEventMouseMotion and _drag_from >= 0:
 		var d: float = event.position.x - _drag_from
 		if absf(d) > 18:
@@ -164,7 +151,6 @@ func _gui_input(event: InputEvent) -> void:
 			if _current() != before:
 				Sound.play("slide", 0.5)
 				Sound.buzz(6)
-				_name()
 	elif event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 		step_by(1 if event.button_index == MOUSE_BUTTON_WHEEL_DOWN else -1)
 
@@ -179,7 +165,6 @@ func _unhandled_key_input(event: InputEvent) -> void:
 func step_by(n: int) -> void:
 	_goal = clampf(roundf(_goal) + n, 0, Games.ORDER.size() - 1)
 	Sound.play("slide", 0.6)
-	_name()
 
 
 func _setup() -> void:
@@ -193,8 +178,7 @@ func _setup() -> void:
 	var options := Games.defaults(kind)
 	options.merge(saved.get("options", {}), true)
 	var add := func(title: String, values: Array, current, pick: Callable):
-		var c := Kit.column(14)
-		c.add_child(Kit.label(title, 34, Kit.IVORY, false, 600))
+		var c := Kit.option(title)
 		c.add_child(Kit.segments(values, current, pick))
 		sheet.body.add_child(c)
 	if info.players.size() > 1:

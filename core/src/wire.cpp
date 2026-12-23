@@ -125,16 +125,6 @@ void dice_fields(A &a, S &s) {
 	a.io(s.phase);
 }
 
-template <class T>
-bool within(T v, int low, int high) {
-	return int(v) >= low && int(v) <= high;
-}
-
-template <class T>
-bool within(const T *v, int n, int low, int high) {
-	return std::all_of(v, v + n, [&](T x) { return within(x, low, high); });
-}
-
 void hide(Event &e, size_t from = 0) {
 	for (size_t i = from; i < e.cards.size(); ++i)
 		e.cards[i] = -1;
@@ -166,27 +156,21 @@ bool TrickGame::restore(const uint8_t *data, size_t size) {
 	Reader r(data, size);
 	TrickState n;
 	trick_fields(r, n);
-	if (!r.done() || n.kind != s.kind || n.phase > Phase::Done)
-		return false;
-	const uint64_t outside = ~t->deck;
-	const bool seats = within(n.turn, 0, 3) && within(n.dealer, 0, 3) && within(n.leader, 0, 3) && within(n.first_leader, 0, 3) && within(n.bidder, -1, 3) && within(n.alone, -1, 3) && within(n.best_player, -1, 3) && within(n.last_winner, -1, 3) && within(n.give_dir, 0, 3) && within(n.hist_player, n.hist_n, 0, 3);
-	const bool cards = within(n.trump, -1, 3) && within(n.up_card, -1, 63) && within(n.trick, 4, -1, 63) && within(n.hist_card, n.hist_n, 0, 63) && within(n.trick_count, 0, 4) && within(n.trick_no, 0, 13) && within(n.hand_size, 1, 13);
-	uint64_t all = n.hole | n.played;
-	uint64_t held = n.hole;
-	bool apart = true;
-	for (int p = 0; p < 4; ++p) {
-		all |= n.hand[p] | n.given[p];
-		apart = apart && !(held & n.hand[p]) && __builtin_popcountll(n.hand[p]) <= n.hand_size + 5;
-		held |= n.hand[p];
-	}
-	const int phase = int(n.phase);
-	const int allowed = n.kind == Kind::Blackbird ? 0b110000111 : n.kind == Kind::Spades ? 0b110000001 : n.kind == Kind::Hearts ? 0b110001000 : 0b111110100;
-	const int laid = int(std::count_if(n.trick, n.trick + 4, [](int8_t c) { return c >= 0; }));
-	apart = apart && seats && (n.phase != Phase::Play || (laid == n.trick_count && (!laid || n.trick[n.leader] >= 0)));
-	apart = apart && (n.kind != Kind::Euchre || n.up_card >= 0);
-	if (!seats || !cards || !apart || (all & outside) || !(allowed >> phase & 1))
+	if (!r.done() || !valid(n))
 		return false;
 	s = n;
+	if (s.phase == Phase::Give) {
+		TrickGame guess(*this);
+		guess.log = nullptr;
+		Rng rng = s.rng;
+		for (int p = 0; p < n.turn; ++p)
+			if (!s.given[p]) {
+				guess.s.turn = int8_t(p);
+				const Move m = guess.rollout_move(rng, Profile());
+				for (int i = 0; i < m.n; ++i)
+					s.given[p] |= uint64_t(1) << m.c[i];
+			}
+	}
 	return true;
 }
 
@@ -218,19 +202,11 @@ bool RummyGame::restore(const uint8_t *data, size_t size) {
 	State n;
 	std::memset(static_cast<void *>(&n), 0, sizeof(n));
 	rummy_fields(r, n);
-	if (!r.done() || n.phase > MatchDone || n.meld_n > MAX_MELDS || !within(n.cur, 0, np - 1) || !within(n.asker, -1, np - 1) || !within(n.discarder, -1, np - 1) || !within(n.hand_winner, -1, np - 1) || !within(n.dealer, 0, np - 1) || n.hand_no < 0 || !within(n.taken, -1, cards - 1) || !within(n.need_sets, 0, 4) || !within(n.need_runs, 0, 4))
-		return false;
-	auto known = [&](const uint8_t *c, int count) { return within(c, count, 0, cards - 1); };
-	bool fine = known(n.stock, n.stock_n) && known(n.disc, n.disc_n);
-	for (int p = 0; p < MAX_PLAYERS; ++p)
-		fine = fine && known(n.hand[p], n.hand_n[p]) && n.thrown[p].n < 2 * RING && n.refused[p].n < 2 * RING;
-	for (int i = 0; i < n.meld_n; ++i)
-		fine = fine && known(n.melds[i].cards, n.melds[i].n) && n.melds[i].owner < np && n.melds[i].suit < 4 && within(n.melds[i].lo, 0, 12) && n.melds[i].jokers <= n.melds[i].n;
-	if (!fine)
+	if (!r.done() || !valid(n))
 		return false;
 	s = n;
 	if (sh)
-		goal = shanghai_contract(std::clamp(int(s.hand_no), 1, 10));
+		goal = shanghai_contract(s.hand_no);
 	return true;
 }
 
@@ -249,11 +225,8 @@ bool DiceGame::restore(const uint8_t *data, size_t size) {
 	State n;
 	std::memset(static_cast<void *>(&n), 0, sizeof(n));
 	dice_fields(r, n);
-	if (!r.done() || n.phase > Done || !within(n.cur, 0, np - 1) || !within(n.finisher, -1, np - 1))
+	if (!r.done() || !valid(n))
 		return false;
-	for (int i = 0; i < 6; ++i)
-		if (n.dice[i] < 1 || n.dice[i] > 6 || n.mark[i] > 2)
-			return false;
 	s = n;
 	return true;
 }

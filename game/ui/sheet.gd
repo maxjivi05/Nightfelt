@@ -4,7 +4,7 @@ extends Control
 signal closed
 
 var body: VBoxContainer
-var footer: VBoxContainer
+var footer: BoxContainer
 var _panel: PanelContainer
 var _scroll: ScrollContainer
 var _width := 760.0
@@ -50,7 +50,9 @@ func _init(title: String, width := 760.0, dismiss := true) -> void:
 	body = Kit.column(24)
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_scroll.add_child(body)
-	footer = Kit.column(20)
+	footer = BoxContainer.new()
+	footer.add_theme_constant_override("separation", 20)
+	footer.child_entered_tree.connect(func(c): c.size_flags_horizontal = SIZE_EXPAND_FILL)
 	footer.visible = false
 	outer.add_child(footer)
 
@@ -90,7 +92,9 @@ func _fit() -> void:
 	var v := get_viewport_rect().size
 	var m := Kit.safe_margins(v)
 	v.y -= _keys
-	var w := minf(_width, v.x - 64 - m.x - m.z)
+	var wide := v.x > v.y + _keys
+	footer.vertical = not wide
+	var w := minf(_width * (1.35 if wide and _width >= 900.0 else 1.0), v.x - 64 - m.x - m.z)
 	var inner := w - 96
 	_scroll.custom_minimum_size = Vector2(inner, 0)
 	var room := v.y - m.y - m.w - 80 - 88 - 34 - _head.get_combined_minimum_size().y
@@ -123,6 +127,7 @@ func close() -> void:
 	remove_from_group("sheets")
 	closed.emit()
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mouse_behavior_recursive = Control.MOUSE_BEHAVIOR_DISABLED
 	var t := create_tween()
 	t.tween_property(self, "modulate:a", 0.0, 0.14)
 	t.tween_callback(queue_free)

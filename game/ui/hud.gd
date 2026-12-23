@@ -254,9 +254,20 @@ func _place_floating() -> void:
 		_link.reset_size()
 		_link.position = Vector2((v.x - _link.size.x) * 0.5, v.y * 0.30)
 	for p in plates:
+		p.brief = false
 		p.room = 400.0 if world.portrait or v.x > 2000.0 else 170.0
 		p.refresh()
 		p.position = _plate_spot(p, v)
+	for p in plates:
+		if _crowding(p) > 0.0:
+			p.brief = true
+			p.refresh()
+			p.position = _plate_spot(p, v)
+			var over := _crowding(p)
+			if over > 0.0:
+				p.room = maxf(110.0, p.room_used() - over)
+				p.refresh()
+				p.position = _plate_spot(p, v)
 	if _actions:
 		_actions.reset_size()
 		_actions.position = _action_spot(_actions.size, v)
@@ -266,6 +277,19 @@ func _place_floating() -> void:
 	if _message:
 		_message.reset_size()
 		_message.position = _message_spot(v)
+
+
+func _crowding(p: Plate) -> float:
+	var mine := Rect2(p.position, p.size).grow(6)
+	var others := plates.filter(func(q): return q != p).map(func(q): return Rect2(q.position, q.size))
+	if game.is_melding():
+		others.append(game.pile_rect())
+	if p.seat == Match.ME and not world.portrait and not game.is_dice():
+		others.append(game.hand_rect())
+	var worst := 0.0
+	for r in others:
+		worst = maxf(worst, mine.intersection(r).size.x)
+	return worst
 
 
 func _hand_top(v: Vector2) -> float:
@@ -294,11 +318,18 @@ func _message_spot(v: Vector2) -> Vector2:
 	return Vector2((v.x - _message.size.x) * 0.5, y)
 
 
+func _tight(p: Plate, v: Vector2) -> bool:
+	return world.portrait and v.y < v.x * 1.5 and world.camera.unproject_position(Vector3(0, 0, 0.44 - world.half.y)).y - 104 - p.size.y < _margins.y + 150
+
+
 func _plate_spot(p: Plate, v: Vector2) -> Vector2:
 	var pad := 24.0
 	if p.seat == Match.ME:
 		if world.portrait:
+			var low := _hand_top(v) - p.size.y - 14
 			var y := _hand_top(v) - p.size.y - (184 if not game.is_dice() else 130)
+			if _tight(p, v) and not game.is_dice():
+				y = low
 			return Vector2(_margins.x + pad, y)
 		return Vector2(_margins.x + 34, v.y - _margins.w - p.size.y - 34)
 	var side := game.seat_side(p.seat)
@@ -306,10 +337,16 @@ func _plate_spot(p: Plate, v: Vector2) -> Vector2:
 	var at: Vector2
 	if absf(side.x) > 0.9 and side.y > -0.6 and game.seats != 3:
 		at = Vector2(a.x - p.size.x * 0.5, a.y - (260.0 if world.portrait else 230.0) - p.size.y * 0.5)
+		if _tight(p, v):
+			at.y = maxf(at.y, _margins.y + (314 if game.seats == 5 else 252))
+	elif world.portrait and _tight(p, v) and not game.is_dice() and game.seats != 3:
+		at = Vector2(0.0 if side.x < 0.0 else v.x, _margins.y + 206) if game.seats == 5 else Vector2(a.x - 170 - p.size.x, _margins.y + 140)
 	elif world.portrait:
 		at = Vector2(a.x - p.size.x * 0.5, a.y - 104 - p.size.y)
 	elif game.is_dice():
 		at = Vector2(a.x - p.size.x * 0.5, a.y - p.size.y * 0.5)
+	elif game.seats == 5:
+		at = Vector2(a.x - p.size.x * 0.5, a.y + 96)
 	else:
 		at = Vector2(a.x + (190.0 if side.x >= 0 else -190.0 - p.size.x), a.y - p.size.y * 0.5)
 	return at.clamp(Vector2(_margins.x + pad, _margins.y + 150), Vector2(v.x - _margins.z - p.size.x - pad, v.y - 200))
@@ -325,6 +362,7 @@ func refresh() -> void:
 		p.dealer = view.dealer == p.seat and not game.is_dice()
 		p.score = "" if teams else _number(view.scores[p.seat])
 		p.detail = _detail(p.seat, view)
+		p.short = _plural(game.held(p.seat), "card") if game.kind == "shanghai" and p.detail != tr("Away") else ""
 		p.refresh()
 	for c in _status_row.get_children():
 		c.queue_free()

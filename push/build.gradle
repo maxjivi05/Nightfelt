@@ -1,0 +1,50 @@
+import groovy.json.JsonSlurper
+
+plugins {
+	id 'com.android.library' version '8.13.2'
+}
+
+def app = 'com.maxjivi05.nightfelt'
+def addon = file('../game/addons/invite_push')
+def firebase = (new File(addon, 'plugin.cfg').text =~ /firebase="([^"]+)"/)[0][1]
+def settingsFile = file('google-services.json')
+
+layout.buildDirectory = file('../build/push')
+
+android {
+	namespace = 'com.maxjivi05.nightfelt.push'
+	compileSdk = 36
+	buildToolsVersion = '36.1.0'
+
+	defaultConfig {
+		minSdk = 24
+		if (settingsFile.exists()) {
+			def config = new JsonSlurper().parse(settingsFile)
+			def client = config.client.find { it.client_info.android_client_info?.package_name == app }
+			if (client == null) {
+				throw new GradleException("push/google-services.json has no Android app named $app")
+			}
+			resValue 'string', 'google_app_id', client.client_info.mobilesdk_app_id
+			resValue 'string', 'google_api_key', client.api_key[0].current_key
+			resValue 'string', 'gcm_defaultSenderId', config.project_info.project_number
+			resValue 'string', 'project_id', config.project_info.project_id
+		}
+	}
+
+	compileOptions {
+		sourceCompatibility = JavaVersion.VERSION_17
+		targetCompatibility = JavaVersion.VERSION_17
+	}
+}
+
+dependencies {
+	compileOnly 'org.godotengine:godot:4.8.0.stable'
+	compileOnly firebase
+}
+
+tasks.register('install', Copy) {
+	dependsOn 'assembleRelease'
+	from layout.buildDirectory.file('outputs/aar/invite_push-release.aar')
+	into new File(addon, 'bin')
+	rename { 'invite_push.aar' }
+}

@@ -1,16 +1,22 @@
 import { spawn } from "node:child_process";
+import { createVerify, generateKeyPairSync } from "node:crypto";
+import { createServer } from "node:http";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
 import { Engine } from "../src/engine.ts";
+import { push } from "../src/push.ts";
 
 const PORT = 8799;
 const LIVE = process.env.SERVER;
+const POST = PORT + 1;
+const keys = generateKeyPairSync("rsa", { modulusLength: 2048, publicKeyEncoding: { type: "spki", format: "pem" }, privateKeyEncoding: { type: "pkcs8", format: "pem" } });
+const PUSH = { PUSH_PROJECT: "test-project", PUSH_EMAIL: "sender@test.invalid", PUSH_KEY: keys.privateKey.replace(/\n/g, "\\n"), PUSH_TEST: `http://127.0.0.1:${POST}`, FRIENDS_TEST: "2" };
 const BASE = LIVE ?? `http://127.0.0.1:${PORT}`;
 const module = new WebAssembly.Module(readFileSync(new URL("../src/core.wasm", import.meta.url)));
 const store = mkdtempSync(join(tmpdir(), "nightfelt-"));
-const server = LIVE ? null : spawn("node_modules/.bin/wrangler", ["dev", "--local", "--port", String(PORT), "--ip", "127.0.0.1", "--persist-to", store, "--log-level", "error"], { env: { ...process.env, WRANGLER_SEND_METRICS: "false", CI: "1" }, stdio: ["ignore", "pipe", "pipe"] });
+const server = LIVE ? null : spawn("node_modules/.bin/wrangler", ["dev", "--local", "--port", String(PORT), "--ip", "127.0.0.1", "--persist-to", store, "--log-level", "error", ...Object.entries(PUSH).flatMap(([k, v]) => ["--var", `${k}:${v}`])], { env: { ...process.env, WRANGLER_SEND_METRICS: "false", CI: "1" }, stdio: ["ignore", "pipe", "pipe"] });
 let noise = "";
 server?.stdout.on("data", d => (noise += d));
 server?.stderr.on("data", d => (noise += d));
@@ -36,6 +42,7 @@ class Line {
 		this.ws = new WebSocket(BASE.replace("http", "ws") + path, { headers: { authorization: `Bearer ${who.id}.${secret}` } });
 		this.ws.on("message", (d: Buffer, binary: boolean) => {
 			if (binary) return void this.voice.push(d);
+			if (d.toString() === "pong") return;
 			const m = JSON.parse(d.toString());
 			this.log.push(m);
 			this.on(m);
@@ -237,6 +244,161 @@ async function social() {
 	console.log("social checks done");
 }
 
+type Post = { path: string; auth: string; message: any };
+const post = { grants: 0, badGrants: 0, expire: false, sent: [] as Post[] };
+const office = createServer((request, reply) => {
+	let text = "";
+	request.on("data", d => (text += d));
+	request.on("end", () => {
+		const answer = (status: number, data: unknown) => {
+			reply.writeHead(status, { "content-type": "application/json" });
+			reply.end(JSON.stringify(data));
+		};
+		if (request.url === "/token") {
+			const [head, claim, signature] = (new URLSearchParams(text).get("assertion") ?? "..").split(".");
+			const said = JSON.parse(Buffer.from(claim, "base64url").toString());
+			const good = createVerify("RSA-SHA256").update(`${head}.${claim}`).verify(keys.publicKey, signature, "base64url") && said.iss === PUSH.PUSH_EMAIL && said.aud === "https://oauth2.googleapis.com/token";
+			if (!good) ++post.badGrants;
+			return good ? answer(200, { access_token: `grant-${++post.grants}`, expires_in: 3600 }) : answer(400, { error: "invalid_grant" });
+		}
+		const auth = request.headers.authorization ?? "";
+		if (post.expire && auth === `Bearer grant-${post.grants}`) {
+			post.expire = false;
+			return answer(401, { error: { code: 401, status: "UNAUTHENTICATED" } });
+		}
+		const { message } = JSON.parse(text);
+		post.sent.push({ path: request.url ?? "", auth, message });
+		const fail = (code: number, status: string, details: unknown[] = []) => answer(code, { error: { code, status, details } });
+		const fcm = (errorCode: string) => [{ "@type": "type.googleapis.com/google.firebase.fcm.v1.FcmError", errorCode }];
+		if (message.token.startsWith("gone")) return fail(404, "NOT_FOUND", fcm("UNREGISTERED"));
+		if (message.token.startsWith("moved")) return fail(403, "PERMISSION_DENIED", fcm("SENDER_ID_MISMATCH"));
+		if (message.token.startsWith("broken")) return fail(400, "INVALID_ARGUMENT", [{ "@type": "type.googleapis.com/google.rpc.BadRequest", fieldViolations: [{ field: "message.token" }] }, ...fcm("INVALID_ARGUMENT")]);
+		if (message.token.startsWith("lost")) return fail(404, "NOT_FOUND");
+		if (message.token.startsWith("busy")) return fail(503, "UNAVAILABLE", fcm("UNAVAILABLE"));
+		answer(200, { name: "projects/test-project/messages/1" });
+	});
+});
+
+async function alerts() {
+	const env = PUSH as any, note = { title: "Ann", body: "hello", room: "ACDEF", kind: "hearts" };
+	check((await push({} as any, "good", note)) === "off", "push is off without secrets");
+	for (const [device, wanted] of [["good", "sent"], ["gone", "gone"], ["moved", "gone"], ["broken", "gone"], ["lost", "failed"], ["busy", "failed"]])
+		check((await push(env, device, note)) === wanted, `push to a ${device} device is ${wanted}`);
+	check(post.grants === 1 && !post.badGrants, "one signed grant is reused, got " + post.grants);
+	post.expire = true;
+	check((await push(env, "good", note)) === "sent" && post.grants === 2, "an expired grant is renewed");
+	check((await push({ ...env, PUSH_TEST: "http://127.0.0.1:1" }, "good", note)) === "failed", "an unreachable service fails");
+
+	const [ann, bob, cy, dee] = await Promise.all([account("Ann"), account("Bob"), account("Cy"), account("Dee")]);
+	const a = new Line("/v1/me", ann), c = new Line("/v1/me", cy);
+	let d = new Line("/v1/me", dee);
+	await d.wait(m => m.t === "me", "dee connects");
+	let b = new Line("/v1/me", bob);
+	for (const l of [a, b, c]) await l.wait(m => m.t === "me", "profile");
+	b.send({ t: "add", code: dee.code });
+	await d.wait(m => m.t === "me" && m.asks.some((x: any) => x.id === bob.id), "bob asks dee");
+	for (const l of [a, c]) l.send({ t: "add", code: bob.code });
+	for (const who of [ann, cy]) {
+		await b.wait(m => m.t === "me" && m.asks.some((x: any) => x.id === who.id), "request");
+		b.send({ t: "accept", id: who.id });
+	}
+	for (const l of [a, c]) await l.wait(m => m.t === "me" && m.friends.some((x: any) => x.id === bob.id), "friends");
+	d.send({ t: "accept", id: bob.id });
+	await d.wait(m => m.t === "error" && m.on === "accept" && m.why === "full", "cannot join a full friends list");
+	d.send({ t: "refuse", id: bob.id });
+	d.send({ t: "add", code: bob.code });
+	await b.wait(m => m.t === "me" && m.asks.some((x: any) => x.id === dee.id), "dee asks bob");
+	b.send({ t: "accept", id: dee.id });
+	await b.wait(m => m.t === "error" && m.on === "accept" && m.why === "full", "a full friends list cannot accept");
+	check(b.last("me").friends.length === 2 && b.last("me").asks.length === 1 && !d.last("me").friends.length, "a refused accept changes nothing");
+	d.send({ t: "add", code: ann.code });
+	await a.wait(m => m.t === "me" && m.asks.some((x: any) => x.id === dee.id), "dee asks ann");
+	a.send({ t: "accept", id: dee.id });
+	await d.wait(m => m.t === "me" && m.friends.some((x: any) => x.id === ann.id), "dee and ann are friends");
+	const away = async (...messages: unknown[]) => {
+		if (b.closed) b = new Line("/v1/me", bob);
+		await b.wait(m => m.t === "me", "bob connects");
+		for (const m of messages) b.send(m);
+		await sleep(150);
+		b.ws.close(1000);
+		await sleep(250);
+	};
+	const rooms: Line[] = [];
+	const invite = async (from: Line, who: Account, code?: string) => {
+		if (!code) {
+			code = (await room(who, "hearts", 4)).code as string;
+			rooms.push(new Line("/v1/rooms/" + code, who));
+			await rooms.at(-1)!.wait(m => m.t === "table", "host sits");
+		}
+		from.clear();
+		from.send({ t: "invite", id: bob.id, room: code });
+		return { how: (await from.wait(m => m.t === "invited", "invite answer", 10_000)).how, code };
+	};
+	post.sent = [];
+	await away();
+	check((await invite(a, ann)).how === "away" && !post.sent.length, "no device means no push");
+	await away({ t: "push", device: "good-1" }, { t: "quiet", on: true });
+	check((await invite(a, ann)).how === "away" && !post.sent.length, "quiet means no push");
+	await away({ t: "quiet", on: false }, { t: "push", device: "busy-1" });
+	check((await invite(a, ann)).how === "away" && post.sent.length === 1, "a failed push reads as away");
+	await away({ t: "push", device: "gone-1" });
+	check((await invite(a, ann)).how === "away" && post.sent.length === 2, "a dead device reads as away");
+	check((await invite(a, ann)).how === "away" && post.sent.length === 2, "a dead device is forgotten");
+	await away({ t: "push", device: "bad device\n" });
+	check((await invite(a, ann)).how === "away" && post.sent.length === 2, "a malformed device is refused");
+	await away({ t: "push", device: "good-1" });
+	post.sent = [];
+	const first = await invite(a, ann);
+	const { path, message } = post.sent[0] ?? { path: "", message: {} };
+	check(first.how === "sent" && post.sent.length === 1, "a closed app gets a push, got " + first.how);
+	check(path === "/v1/projects/test-project/messages:send" && message.token === "good-1", "push address");
+	check(message.notification?.title === "Ann" && message.data?.room === first.code && message.data?.kind === "hearts", "push contents");
+	check(message.android?.notification.tag === first.code && message.android?.collapse_key === first.code && message.android?.notification.channel_id === "invites" && message.android?.ttl === "600s", "one notification per table");
+	check((await invite(a, ann, first.code)).how === "sent" && post.sent.length === 1, "repeating an invite does not push again");
+	for (let i = 0; i < 2; ++i) check((await invite(a, ann)).how === "sent", "invites below the limit are pushed");
+	check((await invite(a, ann)).how === "away" && post.sent.length === 3, "one friend is rate limited, got " + post.sent.length);
+	check((await invite(c, cy)).how === "sent" && post.sent.length === 4, "other friends still get through");
+	b = new Line("/v1/me", bob);
+	const kept = await b.wait(m => m.t === "me", "bob returns");
+	check(kept.invites?.length > 0 && !("push" in kept), "invites wait in the app");
+	check((await invite(c, cy)).how === "shown" && post.sent.length === 4, "an open app is not pushed");
+	b.send({ t: "block", id: cy.id });
+	await b.wait(m => m.t === "me" && m.blocked.some((x: any) => x.id === cy.id), "bob blocks cy");
+	await away();
+	c.clear();
+	c.send({ t: "invite", id: bob.id, room: rooms.at(-1)!.last("table").code });
+	await c.wait(m => m.t === "error" && m.on === "invite" && m.why === "unknown", "a blocked friend cannot invite");
+	check(post.sent.length === 4, "a blocked friend never pushes");
+	const hall = rooms[0].last("table").code;
+	const ask = async () => {
+		a.clear();
+		a.send({ t: "invite", id: dee.id, room: hall });
+		return (await a.wait(m => m.t === "invited" && m.id === dee.id, "answer about dee")).how;
+	};
+	d.ws.pause();
+	d = new Line("/v1/me", dee);
+	await d.wait(m => m.t === "me", "dee reconnects over a dead socket");
+	d.send({ t: "push", device: "good-2" });
+	check((await ask()) === "shown", "a leftover socket does not break the invite");
+	await d.wait(m => m.t === "invite", "the new socket gets the invite");
+	a.clear();
+	d.ws.terminate();
+	await a.wait(m => m.t === "presence" && m.id === dee.id && !m.online, "a leftover socket does not keep dee online");
+	d = new Line("/v1/me", dee);
+	await d.wait(m => m.t === "me", "dee is back");
+	d.ws.pause();
+	await sleep(42_000);
+	const before = post.sent.length;
+	check((await ask()) === "sent" && post.sent.length === before + 1 && post.sent.at(-1)!.message.token === "good-2", "a silent socket is pushed");
+	d.ws.resume();
+	d.ws.send("ping");
+	await sleep(200);
+	check((await ask()) === "shown", "an answering socket is online");
+	await away({ t: "delete" });
+	for (const l of [a, c, d, ...rooms]) l.ws.close();
+	console.log("push checks done");
+}
+
 async function clock() {
 	const [ann, bob] = await Promise.all([account("Ann"), account("Bob")]);
 	const sit = async (limit: number | undefined, kind = "euchre") => {
@@ -279,6 +441,7 @@ async function clock() {
 }
 
 try {
+	if (!LIVE) await new Promise<void>(r => office.listen(POST, "127.0.0.1", r));
 	for (let i = 0; ; ++i) {
 		try { if ((await fetch(BASE + "/v1/health")).ok) break; } catch {}
 		if (i > 120) throw new Error("server did not start\n" + noise);
@@ -286,6 +449,7 @@ try {
 	}
 	const people = await Promise.all(["Ann", "Bob", "Cy", "Dee"].map(account));
 	if (!only) await social();
+	if (!LIVE && (!only || only === "push")) await alerts();
 	if (!only || only === "clock") await clock();
 	await match("blackbird", 4, { target: 200 }, people.slice(0, 2));
 	await match("spades", 4, { target: 200 }, people);
@@ -299,6 +463,7 @@ try {
 	console.log("FAILED", e);
 } finally {
 	server?.kill("SIGTERM");
+	office.close();
 	await sleep(500);
 	rmSync(store, { recursive: true });
 }

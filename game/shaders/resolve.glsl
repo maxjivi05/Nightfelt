@@ -37,7 +37,7 @@ void main() {
 	float total = 0.0;
 	for (int y = -2; y <= 2; ++y) {
 		for (int x = -2; x <= 2; ++x) {
-			if (((x + y) & 1) != 0)
+			if (x * x + y * y > 4)
 				continue;
 			ivec2 q = clamp(px + ivec2(x, y), ivec2(0), size - 1);
 			vec4 pos = texelFetch(now_pos, q, 0);
@@ -56,14 +56,34 @@ void main() {
 		}
 	}
 	light /= total;
+	vec2 tag = texelFetch(now_light, px, 0).zw;
 	mirror /= total;
-	vec4 clip = P.prev_world_to_clip * vec4(here.xyz, 1.0);
+	vec2 ndc = (vec2(px) + 0.5) / vec2(size) * vec2(2.0, -2.0) + vec2(-1.0, 1.0);
+	vec3 ray = normalize(mat3(P.view_to_world) * vec3(ndc * P.lens.xy, -1.0));
+	vec4 clip = P.prev_world_to_clip * vec4(P.view_to_world[3].xyz + ray * tag.y, 1.0);
 	vec2 uv = clip.xy / clip.w * vec2(0.5, -0.5) + 0.5;
 	if (P.counts.y > 0 && here.y > -50.0 && all(greaterThan(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0)))) {
-		vec4 there = texelFetch(old_pos, ivec2(uv * vec2(size)), 0);
-		if (there.w == here.w && distance(there.xyz, here.xyz) < 0.05) {
-			vec4 past = textureLod(old_light, uv, 0.0);
-			vec4 ghost = textureLod(old_mirror, uv, 0.0);
+		vec2 at = uv * vec2(size) - 0.5;
+		ivec2 base = ivec2(floor(at));
+		vec2 f = at - vec2(base);
+		vec4 past = vec4(0.0);
+		vec4 ghost = vec4(0.0);
+		float kept = 0.0;
+		for (int i = 0; i < 4; ++i) {
+			ivec2 o = ivec2(i & 1, i >> 1);
+			ivec2 q = clamp(base + o, ivec2(0), size - 1);
+			vec4 there = texelFetch(old_pos, q, 0);
+			if (there.w != here.w || distance(there.xyz, here.xyz) > 0.06)
+				continue;
+			vec2 side = mix(1.0 - f, f, vec2(o));
+			float w = side.x * side.y + 1e-4;
+			past += texelFetch(old_light, q, 0) * w;
+			ghost += texelFetch(old_mirror, q, 0) * w;
+			kept += w;
+		}
+		if (kept > 0.0) {
+			past /= kept;
+			ghost /= kept;
 			if (P.table.w < 0.5) {
 				past.xy = clamp(past.xy, mix(light.xy, low, 0.55), mix(light.xy, high, 0.55));
 				ghost = clamp(ghost, mirror_low, mirror_high);
@@ -72,6 +92,6 @@ void main() {
 			mirror = mix(ghost, mirror, P.felt.w * 1.15);
 		}
 	}
-	imageStore(out_light, px, light);
+	imageStore(out_light, px, vec4(light.xy, tag));
 	imageStore(out_mirror, px, mirror);
 }

@@ -135,11 +135,20 @@ func _read(path: String):
 
 
 func _write(path: String, value) -> void:
-	if not persist:
-		return
-	var f := FileAccess.open(path + ".tmp", FileAccess.WRITE)
+	if persist:
+		store_whole(path, JSON.stringify(value))
+
+
+static func store_whole(path: String, text: String) -> bool:
+	var draft := ProjectSettings.globalize_path(path + ".tmp")
+	var f := FileAccess.open(draft, FileAccess.WRITE)
 	if f == null:
-		return
-	f.store_string(JSON.stringify(value))
+		return false
+	var stored := f.store_string(text)
+	f.flush()
+	stored = stored and f.get_error() == OK
 	f.close()
-	DirAccess.rename_absolute(ProjectSettings.globalize_path(path + ".tmp"), ProjectSettings.globalize_path(path))
+	if not stored or FileAccess.get_file_as_string(draft) != text:
+		DirAccess.remove_absolute(draft)
+		return false
+	return DirAccess.rename_absolute(draft, ProjectSettings.globalize_path(path)) == OK

@@ -168,6 +168,7 @@ private:
 	uint64_t dealt_hand(int p) const;
 	double bid_log_likelihood(int p, const Profile &who) const;
 	void set_scores(int team, int delta);
+	bool valid(const TrickState &n) const;
 };
 
 }

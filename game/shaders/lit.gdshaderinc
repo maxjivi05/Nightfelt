@@ -1,5 +1,5 @@
-uniform sampler2D rt_light : filter_linear, repeat_disable, hint_default_white;
-uniform sampler2D rt_mirror : filter_linear, repeat_disable, hint_default_transparent;
+uniform sampler2D rt_light : filter_nearest, repeat_disable, hint_default_white;
+uniform sampler2D rt_mirror : filter_nearest, repeat_disable, hint_default_transparent;
 uniform float rt_on = 0.0;
 uniform vec4 pool = vec4(0.0, 0.0, 5.0, 4.0);
 uniform float pool_floor = 0.16;
@@ -9,7 +9,33 @@ uniform float room_energy = 0.55;
 uniform float room_turn = 0.62;
 
 varying vec3 world_pos;
-varying vec2 rt_uv;
+varying float rt_shade;
+
+vec2 traced(vec2 uv, float kind, float dist, out vec4 mirror) {
+	mirror = vec4(0.0);
+	if (rt_on < 0.5)
+		return vec2(1.0);
+	ivec2 size = textureSize(rt_light, 0);
+	vec2 at = uv * vec2(size) - 0.5;
+	ivec2 base = ivec2(floor(at));
+	vec2 f = at - vec2(base);
+	vec2 sum = vec2(0.0);
+	float total = 0.0;
+	for (int i = 0; i < 4; ++i) {
+		ivec2 o = ivec2(i & 1, i >> 1);
+		ivec2 q = clamp(base + o, ivec2(0), size - 1);
+		vec4 l = texelFetch(rt_light, q, 0);
+		vec2 side = mix(1.0 - f, f, vec2(o));
+		float gap = l.a - dist;
+		float w = (side.x * side.y + 1e-3) / (1.0 + gap * gap * 400.0);
+		w *= abs(l.b - kind) < 0.5 ? 1.0 : 1e-3;
+		sum += l.rg * w;
+		mirror += texelFetch(rt_mirror, q, 0) * w;
+		total += w;
+	}
+	mirror /= total;
+	return sum / total;
+}
 
 float pool_light(vec3 p) {
 	vec2 d = (p.xz - pool.xy) / pool.zw;

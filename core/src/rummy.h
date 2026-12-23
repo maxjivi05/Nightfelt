@@ -64,6 +64,8 @@ public:
 	static constexpr int MAX_MELDS = 24;
 	static constexpr int MAX_CARDS = 162;
 	static constexpr int RING = 6;
+	static constexpr int MAX_RESHUFFLES = 2;
+	static constexpr int TURN_CAP = 400;
 
 	enum Phase : uint8_t { Draw, Play, BuyAsk, HandDone, MatchDone };
 
@@ -228,6 +230,8 @@ private:
 	bool find_lay(int p, Move &out) const;
 	double contract_likelihood(int p, const RummyHand &h, double pickup, double sharp) const;
 	void note_discard(int p, int card);
+	bool meld_ok(const Meld &m) const;
+	bool valid(const State &n) const;
 };
 
 }

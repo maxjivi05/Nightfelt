@@ -144,6 +144,10 @@ static func _press_feel(b: Button) -> void:
 		b.create_tween().tween_property(b, "scale", Vector2.ONE, 0.16).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT))
 
 
+static func option(title: String) -> BoxContainer:
+	return OptionRow.new(title)
+
+
 static func segments(values: Array, current, pick: Callable) -> HFlowContainer:
 	var row := HFlowContainer.new()
 	row.add_theme_constant_override("h_separation", 12)

@@ -1,6 +1,8 @@
 #pragma once
 #include "game.h"
 
+#include <atomic>
+
 namespace nf {
 
 struct SearchConfig {
@@ -14,6 +16,7 @@ struct SearchConfig {
 	bool beliefs = true;
 	bool shallow = false;
 	uint64_t seed = 1;
+	const std::atomic<bool> *stop = nullptr;
 };
 
 struct SearchStats {

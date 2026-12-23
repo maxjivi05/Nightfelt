@@ -35,6 +35,10 @@ Events are `{t, p, a, b, c, n}`: the index of the event type in `EVENTS`, player
 
 `limit` is the seconds allowed for a turn: 0 (off), 15, 30, 60, 90 or 120, and 60 when it is missing. Time is added for the deal and for moves the phone still has to show. The first turn a player misses is played for them. After a second in a row they are marked away and a bot plays until they move or send `back`. A player who has dropped gets 20 seconds, even with the timer off. With the timer off, the next hand starts only when everyone present is ready. A table with nobody connected closes after 10 minutes.
 
+A turn keeps its deadline when somebody joins or drops, so reconnecting never buys time. If every person at the table is away, play stops with `due: 0` until one of them moves, sends `back` or reconnects. In the lobby and after a match, the host role passes to somebody present as soon as the host is gone, and stays there.
+
+A person can be reported once per table by the same player, and a player can file 20 reports a day. Reports are deleted after 90 days.
+
 ## Voice
 
 A packet is one byte `0x50` plus flags (1 first of a phrase, 2 last), a two-byte little-endian sequence number, then up to three Opus frames of 20 ms, each after one byte of length. Mono, 48 kHz, 20 kbps with in-band error correction. Speech makes 16.7 packets a second and silence makes none. Only the last packet of a phrase may hold fewer than three frames.
@@ -55,8 +59,8 @@ With a local server on port 8801:
 
 ## Push
 
-Set `PUSH_PROJECT`, `PUSH_EMAIL` and `PUSH_KEY` from a Firebase service account with `wrangler secret put`. Without them invites are only shown inside the app.
+Set `PUSH_PROJECT`, `PUSH_EMAIL` and `PUSH_KEY` and add `push/google-services.json` as described in [PUSH.md](PUSH.md). Without them invites are only shown inside the app.
 
 ## Live server
 
-The live address is `https://nightfelt.nightfelt-server.workers.dev`. Deploy with `npx wrangler deploy` in `server/`. `SERVER=<address> node --experimental-strip-types test/play.ts` runs the server checks against a deployed server; sign-ups are limited to 20 an hour per address.
+The live address is `https://nightfelt.nightfelt-server.workers.dev`. Deploy with `npx wrangler deploy` in `server/`. `SERVER=<address> node --experimental-strip-types test/play.ts` runs the server checks against a deployed server; sign-ups are limited to 20 an hour per address. `test/play.ts push` runs only the push checks, and `.tools/bin/godot --headless --path game -s dev/online_check.gd` checks how the app saves the account and waiting blocks.

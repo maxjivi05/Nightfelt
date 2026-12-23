@@ -52,9 +52,9 @@ void fragment() {
 	METALLIC = m;
 	ROUGHNESS = rough;
 	SPECULAR = 0.5 * reflect_scale;
-	rt_uv = SCREEN_UV;
-	vec4 info = rt_on > 0.5 ? texture(rt_light, SCREEN_UV) : vec4(1.0);
-	vec4 mirror = rt_on > 0.5 ? texture(rt_mirror, SCREEN_UV) : vec4(0.0);
+	vec4 mirror;
+	vec2 info = traced(SCREEN_UV, 0.0, length(VERTEX), mirror);
+	rt_shade = info.r;
 	EMISSION = color * (1.0 - m) * ambient * mix(0.35, 1.0, pool_light(world_pos)) * info.g;
 	vec3 n = NORMAL;
 	float nv = clamp(dot(n, VIEW), 0.0, 1.0);
@@ -71,8 +71,7 @@ void light() {
 	float vis = ATTENUATION;
 	if (LIGHT_IS_DIRECTIONAL) {
 		vis *= pool_light(world_pos);
-		if (rt_on > 0.5)
-			vis *= texture(rt_light, rt_uv).r;
+		vis *= rt_shade;
 	}
 	vec3 d;
 	vec3 s = brdf(NORMAL, VIEW, LIGHT, ALBEDO, ROUGHNESS, METALLIC, sheen, d);

@@ -33,6 +33,10 @@ window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 window/handheld/orientation=6
 
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/invite_push/plugin.cfg")
+
 [gui]
 
 theme/default_font_multichannel_signed_distance_field=false

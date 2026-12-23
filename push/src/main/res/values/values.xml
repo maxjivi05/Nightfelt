@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<string name="invite_channel" translatable="false">invites</string>
+	<string name="invite_channel_name">Invites</string>
+	<color name="invite_accent">#C99A3F</color>
+</resources>

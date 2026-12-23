@@ -52,8 +52,10 @@ CardEngine::~CardEngine() {
 }
 
 void CardEngine::join() {
+	stop = true;
 	if (worker.joinable())
 		worker.join();
+	stop = false;
 	busy = false;
 }
 
@@ -142,6 +144,7 @@ bool CardEngine::setup(const String &p_kind, int players, const Dictionary &opti
 	game = nf::make_game(std::string(kind.utf8().get_data()), players, o);
 	if (!game)
 		return false;
+	seats = game->players();
 	game->log = &events;
 	return true;
 }
@@ -310,6 +313,7 @@ bool CardEngine::think(int level) {
 	has_thought = true;
 	std::shared_ptr<nf::Game> copy = game->clone();
 	nf::SearchConfig config = nf::difficulty_config(level);
+	config.stop = &stop;
 	config.seed = uint64_t(seed) * 1000003ull + ++think_count;
 	const nf::Profiles known = profiles;
 	worker = std::thread([this, copy, config, known]() {

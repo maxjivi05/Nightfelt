@@ -6,8 +6,6 @@ namespace nf {
 
 namespace {
 
-constexpr int MAX_RESHUFFLES = 2;
-constexpr int TURN_CAP = 400;
 constexpr int JOKER = 52;
 constexpr unsigned FULL = 0x1FFF;
 

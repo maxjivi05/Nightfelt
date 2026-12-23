@@ -49,6 +49,7 @@ func _ready() -> void:
 	Online.fed.connect(_on_fed)
 	Online.refused.connect(_on_refused)
 	Online.invited.connect(_on_invited)
+	Online.called.connect(_on_called)
 	if args.has("out") or args.has("tour") or args.has("soak") or args.has("online") or args.has("voice") or args.has("idle") or args.has("deal"):
 		Config.persist = false
 		var d: Node = load("res://dev/director.gd").new()
@@ -202,15 +203,31 @@ func _on_refused(why: String) -> void:
 func _on_invited(invite: Dictionary) -> void:
 	if Online.code == invite.room:
 		return
-	_offer(tr("%s invites you to %s") % [invite.from.nick, tr(Games.title(invite.kind))], tr("Join"), func():
-		Online.dismiss(invite.room)
-		if _online_game():
-			_drop_table()
-			show_home()
-		if is_instance_valid(lobby):
-			lobby.close()
-			lobby = null
-		Online.join(invite.room), Online.dismiss.bind(invite.room))
+	_offer(tr("%s invites you to %s") % [invite.from.nick, tr(Games.title(invite.kind))], tr("Join"), _accept.bind(invite.room), Online.dismiss.bind(invite.room))
+
+
+func _on_called(room: String, invite: Dictionary) -> void:
+	if Online.code == room:
+		return
+	if invite.is_empty():
+		_offer(tr("Join table %s?") % room, tr("Join"), _accept.bind(room), func(): pass)
+	elif game or Online.at_table():
+		_on_invited(invite)
+	else:
+		_accept(room)
+
+
+func _accept(room: String) -> void:
+	for b in get_tree().get_nodes_in_group("banner"):
+		b.queue_free()
+	Online.dismiss(room)
+	if _online_game():
+		_drop_table()
+		show_home()
+	if is_instance_valid(lobby):
+		lobby.close()
+		lobby = null
+	Online.join(room)
 
 
 func _offer(title: String, action: String, yes: Callable, no: Callable) -> void:

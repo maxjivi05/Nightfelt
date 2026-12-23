@@ -32,8 +32,7 @@ func _open(tab: String) -> void:
 
 
 func _choice(title: String, section: String, key: String, values: Array, refresh := false) -> void:
-	var c := Kit.column(14)
-	c.add_child(Kit.label(title, 34, Kit.IVORY, false, 600))
+	var c := Kit.option(title)
 	c.add_child(Kit.segments(values, Config.get_value(section, key), func(v):
 		Config.put(section, key, v)
 		if refresh:
@@ -42,8 +41,7 @@ func _choice(title: String, section: String, key: String, values: Array, refresh
 
 
 func _pick(title: String, values: Array, current, key: String) -> void:
-	var c := Kit.column(14)
-	c.add_child(Kit.label(title, 34, Kit.IVORY, false, 600))
+	var c := Kit.option(title)
 	c.add_child(Kit.segments(values, current, func(v): _reorder(key, v)))
 	_section.add_child(c)
 
@@ -55,8 +53,7 @@ func _reorder(key: String, value) -> void:
 
 func _graphics() -> void:
 	var g: Dictionary = Config.data.graphics
-	var c := Kit.column(14)
-	c.add_child(Kit.label(tr("Quality"), 34, Kit.IVORY, false, 600))
+	var c := Kit.option(tr("Quality"))
 	c.add_child(Kit.segments([[tr("Battery"), "battery"], [tr("Balanced"), "balanced"], [tr("High"), "high"], [tr("Ultra"), "ultra"]], g.preset, func(v):
 		Config.apply_preset(v)
 		_open.call_deferred("graphics")))
@@ -104,8 +101,7 @@ func _hands() -> void:
 	_pick(tr("Order"), [[tr("High to low"), 1], [tr("Low to high"), 0]], want.high_first, "high_first")
 	if Games.has_trump(_kind):
 		_pick(tr("Trump first"), [[tr("On"), 1], [tr("Off"), 0]], want.trump_first, "trump_first")
-	var c := Kit.column(14)
-	c.add_child(Kit.label(tr("Color order") if bird else tr("Suit order"), 34, Kit.IVORY, false, 600))
+	var c := Kit.option(tr("Color order") if bird else tr("Suit order"))
 	var row := Kit.row(16)
 	for i in 4:
 		var s := int(want.suits[i])
@@ -131,8 +127,7 @@ func _rule() -> ColorRect:
 
 
 func _table() -> void:
-	var c := Kit.column(18)
-	c.add_child(Kit.label(tr("Felt"), 34, Kit.IVORY, false, 600))
+	var c := Kit.option(tr("Felt"))
 	var row := Kit.row(22)
 	for name in Config.FELTS:
 		var b := Kit.icon_button("menu", name.capitalize(), 120)
@@ -146,8 +141,7 @@ func _table() -> void:
 		row.add_child(b)
 	c.add_child(row)
 	_section.add_child(c)
-	var d := Kit.column(18)
-	d.add_child(Kit.label(tr("Card back"), 34, Kit.IVORY, false, 600))
+	var d := Kit.option(tr("Card back"))
 	var backs := Kit.row(22)
 	var names := ["midnight", "claret", "moss", "ivory"]
 	for i in 4:

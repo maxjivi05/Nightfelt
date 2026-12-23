@@ -17,10 +17,14 @@ const BETWEEN = 25_000;
 const EMPTY = 10 * 60_000;
 const THOUGHT = 300;
 const VOICE_BYTES = 1200;
+const NOBODY = -1;
+const HIDDEN = 600;
+const MUTED = 60;
+const ACCOUNT = /^[0-9a-f]{32}$/;
 
 type Seat = { id: string; nick: string; away: boolean; missed: number };
-type Table = { code: string; kind: string; seats: number; options: Record<string, number>; limit: number; host: string; players: (Seat | null)[]; stage: "lobby" | "play" | "between" | "over"; ready: string[]; removed: string[]; seq: number; due: number };
-type Tag = { id: string; nick: string; hidden: string[]; muted: string[]; voice: boolean };
+type Table = { code: string; kind: string; seats: number; options: Record<string, number>; limit: number; host: string; players: (Seat | null)[]; stage: "lobby" | "play" | "between" | "over"; ready: string[]; removed: string[]; seq: number; due: number; until?: number; gone?: number };
+type Tag = { id: string; nick: string; muted: string[]; voice: boolean };
 type Line = { id: string; nick: string; text: string; at: number };
 
 const base64 = (b: Uint8Array) => btoa(String.fromCharCode(...b));
@@ -29,6 +33,8 @@ export class Room extends DurableObject<Env> {
 	private kv = this.ctx.storage.kv;
 	private engine: Engine | null = null;
 	private rates = new Map<string, { move: Bucket; chat: Bucket; voice: Bucket }>();
+	private hidden = new Map<string, Set<string>>();
+	private reported = new Set<string>();
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
@@ -68,28 +74,76 @@ export class Room extends DurableObject<Env> {
 		};
 		if (!t) return refuse("missing");
 		if (t.removed.includes(who.card.id)) return refuse("removed");
-		let seat = t.players.findIndex(p => p?.id === who.card.id);
+		const sitting = () => t!.players.findIndex(p => p?.id === who.card.id);
+		let seat = sitting();
 		if (seat < 0) {
 			if (t.host !== who.card.id && (await this.env.PERSON.get(this.env.PERSON.idFromName(t.host)).blocks(who.card.id))) return refuse("missing");
 			t = this.table;
 			if (!t) return refuse("missing");
-			seat = this.free(t);
+			if (t.removed.includes(who.card.id)) return refuse("removed");
+			seat = sitting();
+			if (seat < 0) seat = this.free(t);
 			if (seat < 0) return refuse(t.stage === "lobby" ? "full" : "started");
 		}
 		for (const old of this.sockets(who.card.id)) old.close(4001, "elsewhere");
+		if (!this.active(t)) t.until = undefined;
 		t.players[seat] = { id: who.card.id, nick: who.card.nick, away: false, missed: 0 };
-		this.table = t;
 		this.ctx.acceptWebSocket(pair[1], [who.card.id]);
-		const tag: Tag = { id: who.card.id, nick: who.card.nick, hidden: who.hidden, muted: [], voice: false };
+		const tag: Tag = { id: who.card.id, nick: who.card.nick, muted: [], voice: false };
 		pair[1].serializeAttachment(tag);
-		if (t.stage !== "lobby") this.schedule(t);
+		this.hide(who.card.id, who.hidden);
+		this.crown(t);
+		this.settle(t);
 		this.announce();
-		if (t.stage !== "lobby") pair[1].send(JSON.stringify({ t: "sync", seq: t.seq, state: base64(this.live(t).seatState(seat)) }));
+		if (t.stage !== "lobby") this.sync(pair[1], t, seat);
+		if (this.stalled(t)) {
+			this.resume(t);
+			this.announce();
+		}
 		return new Response(null, { status: 101, webSocket: pair[0] });
 	}
 
 	private everyoneReady(t: Table): boolean {
-		return t.players.every(p => !p || p.away || !this.here(p.id) || t.ready.includes(p.id));
+		return t.players.some(p => p && !p.away && this.here(p.id)) && t.players.every(p => !p || p.away || !this.here(p.id) || t.ready.includes(p.id));
+	}
+
+	private active(t: Table): boolean {
+		return t.players.some(p => p && !p.away);
+	}
+
+	private crown(t: Table) {
+		if ((t.stage !== "lobby" && t.stage !== "over") || this.here(t.host)) return;
+		t.host = t.players.find(p => p && this.here(p.id))?.id ?? t.host;
+	}
+
+	private sync(ws: WebSocket, t: Table, seat: number) {
+		this.send(ws, { t: "sync", seq: t.seq, state: base64(this.live(t).seatState(seat)) });
+	}
+
+	private hide(id: string, list: string[]) {
+		const kept = list.slice(-HIDDEN);
+		const before = this.hides(id).size;
+		this.hidden.set(id, new Set(kept));
+		if (kept.length || before) this.kv.put("hidden:" + id, kept);
+	}
+
+	private hides(id: string): Set<string> {
+		let set = this.hidden.get(id);
+		if (!set) this.hidden.set(id, (set = new Set(this.kv.get<string[]>("hidden:" + id) ?? [])));
+		return set;
+	}
+
+	private async wipe() {
+		this.engine = null;
+		this.hidden.clear();
+		this.reported.clear();
+		await this.ctx.storage.deleteAll();
+		await this.ctx.storage.deleteAlarm();
+	}
+
+	private forget(id: string) {
+		this.hidden.delete(id);
+		this.kv.delete("hidden:" + id);
 	}
 
 	private free(t: Table): number {
@@ -148,6 +202,7 @@ export class Room extends DurableObject<Env> {
 		}
 		const over = e.summary().over;
 		t.stage = over === 2 ? "over" : over === 1 ? "between" : "play";
+		this.crown(t);
 		t.ready = [];
 		this.kv.put("game", e.save());
 		const dealt = t.kind !== "ten_thousand" && (fresh || e.summary().hand !== hand);
@@ -162,39 +217,65 @@ export class Room extends DurableObject<Env> {
 
 	private schedule(t: Table, shown = 0) {
 		const now = Date.now();
+		t.gone = 0;
+		t.until = 0;
+		if (t.limit && t.stage === "play") t.until = now + shown + t.limit * 1000;
+		else if (t.limit && t.stage === "between") t.until = now + BETWEEN;
+		this.settle(t, now + shown);
+	}
+
+	private settle(t: Table, now = Date.now()) {
 		const anyone = this.sockets().length > 0;
-		let wait = EMPTY;
 		t.due = 0;
-		if (anyone && t.stage === "play") {
-			const turn = this.live(t).turn();
-			const p = t.players[turn];
-			const present = p && this.here(p.id);
-			if (!present || t.limit) {
-				wait = (present ? t.limit * 1000 : GONE) + shown;
-				t.due = now + wait;
+		if (!anyone) {
+			t.until = NOBODY;
+		} else if (t.until === undefined || t.until === NOBODY) {
+			return this.schedule(t);
+		} else if (this.active(t) && t.stage === "between") {
+			t.due = t.until;
+		} else if (this.active(t) && t.stage === "play") {
+			const p = t.players[this.live(t).turn()];
+			if (p && this.here(p.id)) {
+				t.gone = 0;
+				t.due = t.until;
+			} else {
+				t.gone ||= now;
+				t.due = Math.min(t.until || Infinity, t.gone + GONE);
 			}
-		} else if (anyone && t.stage === "between" && t.limit) {
-			wait = BETWEEN;
-			t.due = now + wait;
 		}
 		this.table = t;
-		this.ctx.storage.setAlarm(now + wait);
+		this.ctx.storage.setAlarm(t.due || Date.now() + EMPTY);
+	}
+
+	private stalled(t: Table): boolean {
+		return t.stage === "play" && this.active(t) && this.bot(t, this.live(t).turn());
+	}
+
+	private resume(t: Table) {
+		if (this.stalled(t)) this.advance(t, e => e.play(e.think(THOUGHT)));
+		else this.settle(t);
+	}
+
+	private back(t: Table, me: Seat) {
+		const paused = !this.active(t);
+		me.away = false;
+		me.missed = 0;
+		if (paused) t.until = undefined;
 	}
 
 	async alarm() {
 		const t = this.table;
 		if (!t) return;
-		if (this.sockets().length === 0) return this.ctx.storage.deleteAll();
-		if (t.stage === "lobby" || t.stage === "over") return void this.ctx.storage.setAlarm(Date.now() + EMPTY);
-		if (!t.due) return void this.ctx.storage.setAlarm(Date.now() + EMPTY);
-		if (t.stage === "between") return void this.next(t);
-		const turn = this.live(t).turn();
-		const p = t.players[turn];
+		if (this.sockets().length === 0) return t.until === NOBODY ? this.wipe() : this.settle(t);
+		if (!t.due) return this.settle(t);
+		if (t.stage === "between") return this.next(t);
+		const p = t.players[this.live(t).turn()];
 		if (p) {
 			p.missed += 1;
 			if (p.missed > 1 || !this.here(p.id)) p.away = true;
 		}
-		this.advance(t, e => e.play(e.think(THOUGHT)));
+		if (this.active(t)) this.advance(t, e => e.play(e.think(THOUGHT)));
+		else this.settle(t);
 		this.announce();
 	}
 
@@ -231,17 +312,26 @@ export class Room extends DurableObject<Env> {
 				if (t.stage !== "play") return;
 				const move: Move = { type: String(m.type), a: Number(m.a ?? 0), cards: Array.isArray(m.cards) ? m.cards : [] };
 				const mine = m.seq === t.seq && this.live(t).turn() === seat;
-				me.away = false;
-				me.missed = 0;
-				if (!mine || !this.advance(t, e => e.play(move))) this.send(ws, { t: "sync", seq: t.seq, state: base64(this.live(t).seatState(seat)) });
-				return;
+				const away = me.away;
+				this.back(t, me);
+				if (mine && this.advance(t, e => e.play(move))) return away ? this.announce() : undefined;
+				if (away) {
+					this.resume(t);
+					this.announce();
+				}
+				return this.sync(ws, t, seat);
 			}
 			case "back":
 				if (!me.away) return;
-				me.away = false;
-				me.missed = 0;
-				this.table = t;
-				return this.announce();
+				this.back(t, me);
+				if (this.stalled(t)) {
+					this.resume(t);
+					return this.announce();
+				}
+				this.settle(t);
+				this.announce();
+				if (t.stage === "play") this.sync(ws, t, seat);
+				return;
 			case "sit": {
 				if (t.stage !== "lobby" || !Number.isInteger(m.seat) || m.seat < 0 || m.seat >= t.seats) return;
 				const swap = t.players[m.seat];
@@ -266,8 +356,9 @@ export class Room extends DurableObject<Env> {
 			case "next": {
 				if (t.stage !== "between" || t.ready.includes(tag.id)) return;
 				t.ready.push(tag.id);
+				this.back(t, me);
 				if (this.everyoneReady(t)) return this.next(t);
-				this.table = t;
+				this.settle(t);
 				return this.announce();
 			}
 			case "chat": {
@@ -286,10 +377,11 @@ export class Room extends DurableObject<Env> {
 				return this.announce();
 			case "hide":
 			case "mute": {
-				if (typeof m.id !== "string") return;
-				const key = m.t === "hide" ? "hidden" : "muted";
-				const rest = tag[key].filter(x => x !== m.id);
-				ws.serializeAttachment({ ...tag, [key]: m.on === false ? rest : [...rest, m.id].slice(-60) });
+				if (typeof m.id !== "string" || !ACCOUNT.test(m.id)) return;
+				const rest = (m.t === "hide" ? [...this.hides(tag.id)] : tag.muted).filter(x => x !== m.id);
+				if (m.on !== false) rest.push(m.id);
+				if (m.t === "hide") this.hide(tag.id, rest);
+				else ws.serializeAttachment({ ...tag, muted: rest.slice(-MUTED) });
 				return;
 			}
 			case "remove": {
@@ -303,6 +395,9 @@ export class Room extends DurableObject<Env> {
 			case "report": {
 				const about = t.players.find(p => p?.id === m.id) ?? (this.kv.get<Line[]>("chat") ?? []).find(l => l.id === m.id);
 				if (!about) return;
+				const once = `${tag.id} ${about.id}`;
+				if (this.reported.has(once)) return this.send(ws, { t: "reported" });
+				this.reported.add(once);
 				const chat = JSON.stringify((this.kv.get<Line[]>("chat") ?? []).slice(-25));
 				await this.env.DIRECTORY.get(this.env.DIRECTORY.idFromName("main")).report({ by: tag.id, about: about.id, room: t.code, reason: tidy(m.reason, 200), chat });
 				return this.send(ws, { t: "reported" });
@@ -313,7 +408,7 @@ export class Room extends DurableObject<Env> {
 	private spread(from: string, data: unknown, self: boolean) {
 		for (const ws of this.sockets()) {
 			const to = this.tag(ws);
-			if (to.id === from ? self : !to.hidden.includes(from)) this.send(ws, data);
+			if (to.id === from ? self : !this.hides(to.id).has(from)) this.send(ws, data);
 		}
 	}
 
@@ -323,7 +418,7 @@ export class Room extends DurableObject<Env> {
 		packet.set(sound, 1);
 		for (const ws of this.sockets()) {
 			const to = this.tag(ws);
-			if (to.id !== from.id && to.voice && !to.hidden.includes(from.id) && !to.muted.includes(from.id))
+			if (to.id !== from.id && to.voice && !this.hides(to.id).has(from.id) && !to.muted.includes(from.id))
 				try { ws.send(packet); } catch {}
 		}
 	}
@@ -331,15 +426,16 @@ export class Room extends DurableObject<Env> {
 	private leave(t: Table, seat: number, code: number, why: string) {
 		const id = t.players[seat]!.id;
 		t.players[seat] = null;
+		this.forget(id);
 		if (t.host === id) {
 			const heir = t.players.find(p => p && this.here(p.id)) ?? t.players.find(p => p);
 			if (heir) t.host = heir.id;
 		}
-		this.table = t;
 		for (const ws of this.sockets(id)) ws.close(code, why);
-		if (!t.players.some(p => p)) return void this.ctx.storage.deleteAll().then(() => this.ctx.storage.deleteAlarm());
-		if (t.stage === "play" && this.live(t).turn() === seat) this.advance(t, e => e.play(e.think(THOUGHT)));
-		else if (t.stage === "between" && this.everyoneReady(t)) this.next(t);
+		this.crown(t);
+		if (!t.players.some(p => p)) return void this.wipe();
+		if (t.stage === "between" && this.everyoneReady(t)) return this.next(t);
+		this.resume(t);
 		this.announce();
 	}
 
@@ -352,11 +448,11 @@ export class Room extends DurableObject<Env> {
 		if (seat < 0) return;
 		if (t.stage === "lobby") {
 			t.players[seat] = null;
-			if (t.host === tag.id) t.host = t.players.find(p => p && this.here(p.id))?.id ?? t.host;
-			this.table = t;
+			this.forget(tag.id);
 		}
-		if (t.stage === "between" && t.players.some(p => p && this.here(p.id)) && this.everyoneReady(t)) return this.next(t);
-		this.schedule(t);
+		this.crown(t);
+		if (t.stage === "between" && this.everyoneReady(t)) return this.next(t);
+		this.settle(t);
 		this.announce();
 	}
 }

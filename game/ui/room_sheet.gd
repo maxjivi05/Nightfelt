@@ -33,13 +33,11 @@ func _choices() -> void:
 		if why != "":
 			make.disabled = false
 			Kit.toast(Online.explain(why)))
-	var timer := Kit.column(14)
-	timer.add_child(Kit.label(tr("Turn timer"), 34, Kit.IVORY, false, 600))
+	var timer := Kit.option(tr("Turn timer"))
 	timer.add_child(Kit.segments(Games.clocks(), Config.get_value("play", "room_clock"), func(v): Config.put("play", "room_clock", v)))
 	body.add_child(timer)
 	body.add_child(make)
-	var c := Kit.column(14)
-	c.add_child(Kit.label(tr("Join with a code"), 34, Kit.IVORY, false, 600))
+	var c := Kit.option(tr("Join with a code"))
 	var r := Kit.row(16)
 	var code := Kit.field("", 8)
 	code.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_DEFAULT

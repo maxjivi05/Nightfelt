@@ -41,7 +41,7 @@ public:
 		sample_deals(deadline);
 		auto sim = root_game.clone();
 		sim->log = nullptr;
-		while (iterations < limit) {
+		while (iterations < limit && !stopped()) {
 			if ((iterations & 7) == 0 && iterations > 32 && Clock::now() >= deadline)
 				break;
 			sim->assign(*pick_deal());
@@ -69,13 +69,15 @@ private:
 	std::vector<int> actors;
 	std::vector<int> open;
 
+	bool stopped() const { return config.stop && config.stop->load(std::memory_order_relaxed); }
+
 	void sample_deals(Clock::time_point deadline) {
 		const auto begin = Clock::now();
 		const auto budget = (deadline - begin) * 2 / 5;
 		double top = -1e300;
 		const int want = std::max(8, config.deals / std::max(1, config.threads));
 		for (int i = 0; i < want; ++i) {
-			if (i >= 8 && Clock::now() - begin > budget)
+			if ((i >= 8 && Clock::now() - begin > budget) || (i > 0 && stopped()))
 				break;
 			Particle p;
 			p.game = root_game.clone();

@@ -82,6 +82,7 @@ private:
 	float bank_logit(const Profile &who) const;
 	Move keep_move(int combo, int count) const;
 	void end_turn();
+	bool valid(const State &n) const;
 };
 
 }

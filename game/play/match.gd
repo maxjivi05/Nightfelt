@@ -97,6 +97,7 @@ func begin(w: World, game: String, players: int, opts: Dictionary, saved = null,
 	elif saved and engine.load_state(saved.engine):
 		_teach()
 		_adopt()
+		peeking = _may_go_blind() and not saved.get("looked", true)
 		place(0.0)
 	else:
 		engine.setup(kind, seats, options)
@@ -128,7 +129,7 @@ func store() -> void:
 	if view.get("match_over", false):
 		Config.save_match(null)
 	else:
-		Config.save_match({"engine": engine.save_state(), "people": people})
+		Config.save_match({"engine": engine.save_state(), "people": people, "looked": not peeking})
 
 
 func meet() -> void:
@@ -380,7 +381,7 @@ func proceed() -> void:
 	if net:
 		net.tell({"t": "next"})
 		return
-	if engine.match_over():
+	if engine.match_over() or not engine.hand_over():
 		return
 	engine.next_hand()
 	_run()
@@ -436,6 +437,23 @@ func _pack_spot(seat: int, index: int) -> Transform3D:
 
 func _pile_center() -> Vector3:
 	return Vector3(0, 0, -world.half.y * (0.50 if world.portrait else 0.42)) if is_melding() else Vector3.ZERO
+
+
+func hand_rect() -> Rect2:
+	var count := hand(ME).size()
+	if count == 0:
+		return Rect2()
+	var m := hand_metrics(count)
+	var wide: float = m.width * 1.04 + m.step * (mini(m.per_row, count) - 1)
+	return Rect2(_ui.get_center().x - wide * 0.5, _ui.end.y - m.height, wide, m.height)
+
+
+func pile_rect() -> Rect2:
+	var c := _pile_center()
+	var reach := Vector2(0.52 + Card3D.SIZE.x * 0.5, Card3D.SIZE.y * 0.5) * _pile_scale()
+	var a := world.camera.unproject_position(c - Vector3(reach.x, 0, reach.y))
+	var b := world.camera.unproject_position(c + Vector3(reach.x, 0, reach.y))
+	return Rect2(a, Vector2.ZERO).expand(b)
 
 
 func _pile_scale() -> float:
@@ -606,7 +624,7 @@ func place(time := 0.34, only: Array = [], lift := 0.0, stagger := 0.0) -> void:
 			if seat == ME:
 				var metric := hand_metrics(ids.size())
 				var last: bool = i == ids.size() - 1 or i % int(metric.per_row) == int(metric.per_row) - 1
-				c.set_cover(9.0 if last or ids[i] in selected and ids[i + 1] not in selected else (metric.step / metric.width - 0.5) * Card3D.SIZE.x)
+				c.set_cover(9.0 if last or ids[i] in selected and ids[i + 1] not in selected or _dragging and ids[i + 1] == _pressed_card else (metric.step / metric.width - 0.5) * Card3D.SIZE.x)
 				if id == _pressed_card and _dragging:
 					continue
 				var s := _hand_spot(i, ids.size(), id in selected)
@@ -673,12 +691,17 @@ func _place_stock() -> void:
 		_stock_nodes[i].transform = t
 
 
+func _may_go_blind() -> bool:
+	return kind == "spades" and not autoplay and int(options.get("blind_nil", 1)) == 1 and view.phase == "bid" and view.bids[ME] < 0 and view.scores[1] - view.scores[0] >= 100
+
+
 func _is_blind() -> bool:
 	return peeking
 
 
 func look() -> void:
 	peeking = false
+	store()
 	place(0.4)
 
 
@@ -1013,9 +1036,7 @@ func _deal(deals: Array) -> void:
 	await _wait(0.42)
 	if not _alive:
 		return
-	peeking = kind == "spades" and engine.is_legal({"type": "blind_nil"}) and not autoplay
-	if kind == "spades" and not autoplay and not peeking:
-		peeking = int(options.get("blind_nil", 1)) == 1 and view.scores[1] - view.scores[0] >= 100
+	peeking = _may_go_blind()
 	_hands[ME] = order_hand(_hands[ME])
 	var stock := _deck.map(func(c): return c.transform)
 	_dealing = false
@@ -1035,6 +1056,18 @@ func _deal(deals: Array) -> void:
 			_stock_nodes[i].glide(to, 0.4 / _tempo(), 0.0, 0.05)
 	await _wait(0.46 + 0.024 * _hands[ME].size())
 	_hurry = false
+
+
+func _reveal(id: int) -> void:
+	var i: int = _hands[ME].find(id)
+	if i > 0:
+		_node(_hands[ME][i - 1]).set_cover(9.0)
+
+
+func _give_up(seat: int, id: int) -> void:
+	if seat == ME:
+		_reveal(id)
+	_hands[seat].erase(id)
 
 
 func _restock() -> void:
@@ -1132,7 +1165,7 @@ func _event(e: Dictionary) -> void:
 			await _wait(0.55)
 		"give":
 			for id in ids:
-				_hands[p].erase(id)
+				_give_up(p, id)
 				_hands[e.a].append(id)
 			if e.last:
 				_hands[ME] = order_hand(_hands[ME])
@@ -1141,7 +1174,7 @@ func _event(e: Dictionary) -> void:
 				await _wait(0.7)
 		"discard":
 			for id in ids:
-				_hands[p].erase(id)
+				_give_up(p, id)
 			if is_melding():
 				_discards.append_array(ids)
 				place(0.32, ids, 0.35)
@@ -1162,7 +1195,7 @@ func _event(e: Dictionary) -> void:
 					cards[id].visible = false
 		"play":
 			var id: int = ids[0]
-			_hands[p].erase(id)
+			_give_up(p, id)
 			_trick.append({"player": p, "card": id})
 			_pressed_card = -1
 			_dragging = false
@@ -1228,7 +1261,7 @@ func _event(e: Dictionary) -> void:
 			await _wait(0.46)
 		"meld", "lay_off":
 			for id in ids:
-				_hands[p].erase(id)
+				_give_up(p, id)
 			if e.type == "meld":
 				while _melds.size() <= e.a:
 					_melds.append({"owner": p, "cards": []})
@@ -1391,6 +1424,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion and _pressed_card >= 0 and (event.button_mask & MOUSE_BUTTON_MASK_LEFT):
 		if not _dragging and event.position.distance_to(_press) > 22.0:
 			_dragging = true
+			_reveal(_pressed_card)
 			Sound.play("slide", 0.4)
 		if _dragging:
 			_drag(event.position)
@@ -1535,6 +1569,51 @@ func _place_dice(_time: float) -> void:
 		dice[i].settle(value, _dice_spots[i].at, _dice_spots[i].turn)
 
 
+func _throw_paths(from: Vector3, count: int) -> Array:
+	var ahead := Vector3(-from.x, 0, -from.z).normalized()
+	var across := Vector3(-ahead.z, 0, ahead.x)
+	var lanes := (count + 1) / 2
+	var best := []
+	var widest := -1.0
+	for attempt in 40:
+		var spots := _dice_landing(count)
+		spots.sort_custom(func(p, q): return across.dot(p) < across.dot(q))
+		for i in range(0, count - 1, 2):
+			if ahead.dot(spots[i]) > ahead.dot(spots[i + 1]):
+				var swap: Vector3 = spots[i]
+				spots[i] = spots[i + 1]
+				spots[i + 1] = swap
+		var paths := []
+		for k in count:
+			paths.append([from + across * ((k / 2 - (lanes - 1) * 0.5) * 0.85) + ahead * (k % 2) * 0.85, spots[k]])
+		var gap := 9.0
+		for i in count:
+			for j in i:
+				var a: Vector3 = paths[i][0] - paths[j][0]
+				var b: Vector3 = paths[i][1] - paths[j][1]
+				gap = minf(gap, Geometry3D.get_closest_point_to_segment(Vector3.ZERO, a, b).length())
+		if gap > widest:
+			widest = gap
+			best = paths
+		if gap > 0.72:
+			break
+	return best
+
+
+func _dice_landing(count: int) -> Array:
+	var spots := []
+	for tries in 400:
+		if spots.size() >= count:
+			return spots
+		var s := Vector3(_rng.randf_range(-1.8, 1.8), 0, _rng.randf_range(-1.15, 0.7)) if world.portrait else Vector3(_rng.randf_range(-2.4, 2.4), 0, _rng.randf_range(-1.35, 0.2))
+		if spots.all(func(o): return o.distance_to(s) > 0.84):
+			spots.append(s)
+	spots.clear()
+	for i in count:
+		spots.append(Vector3((i % 3 - 1) * 1.15 + _rng.randf_range(-0.12, 0.12), 0, (i / 3) * 1.1 - 0.75 + _rng.randf_range(-0.1, 0.1)))
+	return spots
+
+
 func _dice_event(e: Dictionary) -> void:
 	_make_dice()
 	match e.type:
@@ -1543,39 +1622,28 @@ func _dice_event(e: Dictionary) -> void:
 			var k := 0
 			var last: Tween
 			Sound.play("dice")
-			var spots := []
-			for tries in 400:
-				if spots.size() >= e.cards.size():
-					break
-				var s := Vector3(_rng.randf_range(-1.8, 1.8), 0, _rng.randf_range(-1.15, 0.7)) if world.portrait else Vector3(_rng.randf_range(-2.4, 2.4), 0, _rng.randf_range(-1.35, 0.2))
-				var clear := true
-				for o in spots:
-					clear = clear and o.distance_to(s) > 0.84
-				if clear:
-					spots.append(s)
-			if spots.size() < e.cards.size():
-				spots.clear()
-				for i in e.cards.size():
-					spots.append(Vector3((i % 3 - 1) * 1.15 + _rng.randf_range(-0.12, 0.12), 0, (i / 3) * 1.1 - 0.75 + _rng.randf_range(-0.1, 0.1)))
+			var path := _throw_paths(from, e.cards.size())
 			for i in 6:
 				if not (int(e.b) & (1 << i)):
 					continue
 				var turn := _rng.randf_range(-PI, PI)
-				_dice_spots[i] = {"at": spots[k], "turn": turn}
+				_dice_spots[i] = {"at": path[k][1], "turn": turn}
 				dice[i].set_glow(0.0)
-				last = dice[i].throw(from + Vector3(_rng.randf_range(-0.3, 0.3), _rng.randf_range(0, 0.3), 0), spots[k], e.cards[k], turn, _rng.randf_range(0.95, 1.25) / speed, _rng)
+				last = dice[i].throw(path[k][0], path[k][1], e.cards[k], turn, _rng.randf_range(1.05, 1.1) / speed, _rng)
 				k += 1
 			await _wait(1.35)
 		"keep":
+			var rank := 0
 			for i in 6:
 				var kept: bool = int(e.b) & (1 << i) != 0
 				var state: int = view.dice_state[i] if i < view.dice_state.size() else 0
-				if kept:
-					dice[i].slide(_dice_home(i), 0.28)
-					dice[i].set_glow(1.0)
-				elif state == 0:
-					dice[i].slide(_dice_spots[i].at, 0.28)
-					dice[i].set_glow(0.0)
+				if state != 0 and not kept:
+					continue
+				var goal: Vector3 = _dice_home(i) if kept else _dice_spots[i].at
+				dice[i].set_glow(1.0 if kept else 0.0)
+				if not dice[i].bound_for(goal):
+					dice[i].slide(goal, 0.34, 0.5 + (rank % 3) * 0.4)
+					rank += 1
 			Sound.play("place", 0.7)
 			state_changed.emit()
 			await _wait(0.34 if e.player != ME else 0.05)

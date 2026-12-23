@@ -2,6 +2,7 @@ class_name Dice3D
 extends Node3D
 
 const SIZE := 0.46
+const ROUND := SIZE * 0.17
 
 static var _mesh: ArrayMesh
 static var _material: ShaderMaterial
@@ -10,6 +11,7 @@ var value := 1
 var in_hand := false
 var body: MeshInstance3D
 var _tween: Tween
+var _goal := Vector3.INF
 
 
 static func rotation_for(face: int) -> Quaternion:
@@ -33,7 +35,7 @@ static func mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var n := 12
-	var r := SIZE * 0.17
+	var r := ROUND
 	var h := SIZE * 0.5
 	var axes := [
 		[Vector3.UP, Vector3.RIGHT, Vector3.BACK], [Vector3.BACK, Vector3.RIGHT, Vector3.DOWN], [Vector3.RIGHT, Vector3.FORWARD, Vector3.DOWN],
@@ -81,6 +83,14 @@ func die_size() -> float:
 	return SIZE * 0.5
 
 
+func die_round() -> float:
+	return ROUND
+
+
+func bound_for(at: Vector3) -> bool:
+	return _goal.is_equal_approx(at)
+
+
 func set_glow(amount: float) -> void:
 	body.set_instance_shader_parameter("glow", amount)
 
@@ -89,18 +99,20 @@ func settle(face: int, at: Vector3, turn: float) -> void:
 	if _tween:
 		_tween.kill()
 	value = face
+	_goal = at
 	transform = Transform3D(Basis(Quaternion(Vector3.UP, turn) * rotation_for(face)), at + Vector3.UP * SIZE * 0.5)
 
 
-func slide(at: Vector3, time := 0.3) -> void:
+func slide(at: Vector3, time := 0.3, lift := 0.16) -> void:
 	if _tween:
 		_tween.kill()
+	_goal = at
 	var from := position
 	var to := at + Vector3.UP * SIZE * 0.5
 	_tween = create_tween()
 	_tween.tween_method(func(t: float):
 		var e := 1.0 - pow(1.0 - t, 3.0)
-		position = from.lerp(to, e) + Vector3.UP * sin(t * PI) * 0.16
+		position = from.lerp(to, e) + Vector3.UP * sin(t * PI) * lift
 	, 0.0, 1.0, time)
 
 
@@ -108,6 +120,7 @@ func throw(from: Vector3, at: Vector3, face: int, turn: float, time: float, rng:
 	if _tween:
 		_tween.kill()
 	value = face
+	_goal = at
 	var last := Quaternion(Vector3.UP, turn) * rotation_for(face)
 	var travel := at - from
 	var axis := Vector3(travel.z, 0, -travel.x).normalized()

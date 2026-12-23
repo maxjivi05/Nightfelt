@@ -6,7 +6,7 @@ const COVER_LAYER := {"blackbird": 0, "spades": 1, "hearts": 2, "euchre": 3, "ru
 
 const INFO := {
 	"blackbird": {
-		"title": "Blackbird", "line": "Bid for the nest, name the color, fear the bird", "players": [4], "teams": true,
+		"title": "Blackbird", "players": [4], "teams": true,
 		"options": [
 			{"key": "ruleset", "label": "Deck", "values": [["41 cards", 0], ["45 cards, 1s high", 1], ["Full 57", 2]]},
 			{"key": "target", "label": "Play to", "values": [["200", 200], ["300", 300], ["500", 500]], "default": 300}],
@@ -16,7 +16,7 @@ const INFO := {
 			["Play", "The player left of the dealer leads. Follow the color that was led if you can. The Blackbird is the highest trump and may be played at any time."],
 			["Scoring", "The side that takes the last trick also takes the points in the nest. Make your bid and you score everything you captured. Fall short and you lose the amount of the bid. The other side always keeps its points."]]},
 	"spades": {
-		"title": "Spades", "line": "Call your tricks, then take exactly that many", "players": [4], "teams": true,
+		"title": "Spades", "players": [4], "teams": true,
 		"options": [
 			{"key": "target", "label": "Play to", "values": [["250", 250], ["500", 500], ["1000", 1000]], "default": 500},
 			{"key": "bags", "label": "Bags", "values": [["On", 1], ["Off", 0]]},
@@ -27,7 +27,7 @@ const INFO := {
 			["Scoring", "Make your contract for ten points a trick, plus one for each extra trick, called a bag. Every ten bags costs 100. Miss the contract and you lose ten points for each trick bid."],
 			["Nil", "Bid nil and take no tricks for 100 points, or lose 100 if you take any. When your side is 100 or more behind you can bid nil before seeing your cards, for 200."]]},
 	"hearts": {
-		"title": "Hearts", "line": "Take nothing, or take it all", "players": [4], "teams": false,
+		"title": "Hearts", "players": [4], "teams": false,
 		"options": [
 			{"key": "target", "label": "Play to", "values": [["50", 50], ["100", 100]], "default": 100},
 			{"key": "moon", "label": "Shooting the moon", "values": [["Others +26", 0], ["You −26", 1]]},
@@ -38,7 +38,7 @@ const INFO := {
 			["Scoring", "Each heart you take costs a point and the queen of spades costs thirteen. The game ends when somebody reaches the limit, and the lowest score wins."],
 			["Shooting the moon", "Take every heart and the queen in one hand and everyone else gets 26 points instead."]]},
 	"euchre": {
-		"title": "Euchre", "line": "Five cards, two bowers, no mercy", "players": [4], "teams": true,
+		"title": "Euchre", "players": [4], "teams": true,
 		"options": [
 			{"key": "target", "label": "Play to", "values": [["5", 5], ["10", 10], ["15", 15]], "default": 10},
 			{"key": "stick_dealer", "label": "Stick the dealer", "values": [["On", 1], ["Off", 0]]}],
@@ -48,7 +48,7 @@ const INFO := {
 			["Going alone", "Whoever makes trump may play without a partner for a bigger reward."],
 			["Scoring", "Three or four tricks score 1, all five score 2, and all five alone score 4. If the makers take fewer than three, the other side scores 2."]]},
 	"rummy": {
-		"title": "Rummy", "line": "Sets, runs and a well-timed exit", "players": [2, 3, 4], "teams": false,
+		"title": "Rummy", "players": [2, 3, 4], "teams": false,
 		"options": [
 			{"key": "target", "label": "Play to", "values": [["100", 100], ["200", 200], ["500", 500]], "default": 200},
 			{"key": "rummy_bonus", "label": "Double for going rummy", "values": [["On", 1], ["Off", 0]]}],
@@ -57,7 +57,7 @@ const INFO := {
 			["Melds", "Three or four cards of one rank, or three or more in a row in one suit. Aces are low."],
 			["Scoring", "The first to run out of cards scores what everybody else still holds: face cards 10, aces 1, the rest their number. Going out in one turn with nothing on the table beforehand doubles it."]]},
 	"shanghai": {
-		"title": "Shanghai", "line": "Ten contracts, two decks, and a price for every card", "players": [3, 4, 5], "teams": false,
+		"title": "Shanghai", "players": [3, 4, 5], "teams": false,
 		"options": [
 			{"key": "deals", "label": "Deals", "values": [["5", 5], ["7", 7], ["10", 10]], "default": 10},
 			{"key": "buys", "label": "Buys per deal", "values": [["2", 2], ["3", 3], ["4", 4]], "default": 3}],
@@ -68,7 +68,7 @@ const INFO := {
 			["After your contract", "Add cards to any meld on the table. The deal ends when somebody runs out."],
 			["Scoring", "Cards left in your hand count against you: threes to nines 5, tens to kings 10, aces 15, twos 20, jokers 25. The lowest total wins."]]},
 	"ten_thousand": {
-		"title": "Ten Thousand", "line": "Six dice and the nerve to keep rolling", "players": [2, 3, 4], "teams": false,
+		"title": "Ten Thousand", "players": [2, 3, 4], "teams": false,
 		"options": [
 			{"key": "target", "label": "Play to", "values": [["5,000", 5000], ["10,000", 10000]], "default": 10000},
 			{"key": "opening", "label": "Points to get on the board", "values": [["None", 0], ["500", 500], ["1,000", 1000]], "default": 500}],

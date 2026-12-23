@@ -26,8 +26,7 @@ func _ready() -> void:
 func _build() -> void:
 	if not Online.at_table():
 		_mine()
-	var add := Kit.column(14)
-	add.add_child(Kit.label(tr("Add a friend"), 34, Kit.IVORY, false, 600))
+	var add := Kit.option(tr("Add a friend"))
 	var r := Kit.row(16)
 	var code := Kit.field(tr("Friend code"), 12)
 	var go := Kit.button(tr("Add"))
@@ -49,9 +48,9 @@ func _build() -> void:
 	body.add_child(_lists)
 	Online.changed.connect(_update)
 	Online.seated.connect(_update)
-	Online.complained.connect(func(why, _on):
+	Online.complained.connect(func(why, on):
 		_adding = false
-		Kit.toast(Online.explain(why)))
+		Kit.toast(Online.explain(why, on)))
 	Online.invite_sent.connect(func(id, how):
 		_told[id] = how
 		_update()
@@ -60,6 +59,8 @@ func _build() -> void:
 				if f.id == id:
 					Kit.toast(tr("%s is away") % f.nick))
 	_update()
+	if not Online.friends.is_empty():
+		Online.suggest_alerts()
 
 
 func _mine() -> void:
@@ -75,8 +76,7 @@ func _mine() -> void:
 	share.pressed.connect(func(): Online.share(tr("Add me in Nightfelt with the code %s") % Online.me.code))
 	top.add_child(share)
 	body.add_child(top)
-	var n := Kit.column(14)
-	n.add_child(Kit.label(tr("Nickname"), 34, Kit.IVORY, false, 600))
+	var n := Kit.option(tr("Nickname"))
 	var r := Kit.row(16)
 	var nick := Kit.field("", Online.NICK, Online.me.nick)
 	var save := Kit.button(tr("Save"))
@@ -96,11 +96,30 @@ func _mine() -> void:
 	r.add_child(save)
 	n.add_child(r)
 	body.add_child(n)
+	if Online.alerts():
+		_alerts()
 	var show := func():
 		if not Online.known():
 			close()
 			return
 		code.text = Online.me.code.left(4) + " " + Online.me.code.substr(4)
+	show.call()
+	Online.changed.connect(show)
+
+
+func _alerts() -> void:
+	var c := Kit.option(tr("Invite notifications"))
+	var choice := Kit.column(0)
+	c.add_child(choice)
+	body.add_child(c)
+	var show := func():
+		for old in choice.get_children():
+			choice.remove_child(old)
+			old.queue_free()
+		choice.add_child(Kit.segments([[tr("On"), 1], [tr("Off"), 0]], int(Online.alerts_on()), func(v):
+			if not Online.set_alerts(v == 1):
+				Kit.toast(Online.explain("offline"))
+				Online.changed.emit.call_deferred()))
 	show.call()
 	Online.changed.connect(show)
 

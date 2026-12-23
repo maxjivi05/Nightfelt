@@ -59,7 +59,6 @@ func run() -> void:
 		main.show_home()
 		main.home._goal = float(args.get("at", 0))
 		main.home._at = main.home._goal
-		main.home._name()
 		await _wait(0.4)
 		match screen:
 			"setup":
@@ -74,9 +73,17 @@ func run() -> void:
 				var c := CreditsSheet.new()
 				main.root.add_child(c)
 				if args.has("full"):
-					c._licences()
+					c._licenses()
 		await _wait(1.0)
 		await _shot()
+		get_tree().quit()
+		return
+	if args.has("overlaps"):
+		await _overlaps()
+		get_tree().quit()
+		return
+	if screen == "dice":
+		await _dice()
 		get_tree().quit()
 		return
 	var players := int(args.get("players", 4))
@@ -90,6 +97,46 @@ func run() -> void:
 				_human()
 		await _shot("" if times.size() == 1 else t)
 	get_tree().quit()
+
+
+func _dice() -> void:
+	main.start("ten_thousand", 2, Games.defaults("ten_thousand"), null, false)
+	await _wait(3.0)
+	main.root.hide()
+	var g: Match = main.game
+	g.process_mode = Node.PROCESS_MODE_DISABLED
+	for i in g.dice.size():
+		g.dice[i].settle(i + 1, Vector3((i % 3 - 1) * 0.95, 0, (i / 3 - 0.5) * 1.0), i * 0.55)
+	if args.has("tumble"):
+		for i in g.dice.size():
+			g.dice[i].transform = Transform3D(Basis.from_euler(Vector3(0.6 + i, i * 0.7, 0.4)), g.dice[i].position + Vector3.UP * 0.22)
+	var world: World = main.world
+	world.still()
+	var target := Vector3(0, 0.1, 0.1)
+	world.camera.look_at_from_position(target + Vector3(0, 0.82, 0.57) * float(args.get("near", 6.0)), target, Vector3.UP)
+	await _wait(float(args.get("hold", 4)))
+	await _shot()
+
+
+func _overlaps() -> void:
+	main.start("ten_thousand", 4, Games.defaults("ten_thousand"), null, true)
+	var g: Match = main.game
+	var worst := 9.0
+	var close := 0
+	var frames := 0
+	var end := Time.get_ticks_msec() + int(args.overlaps) * 1000
+	while Time.get_ticks_msec() < end:
+		await get_tree().process_frame
+		for i in g.dice.size():
+			for j in i:
+				var d: float = g.dice[i].position.distance_to(g.dice[j].position)
+				worst = minf(worst, d)
+				if d < Dice3D.SIZE:
+					close += 1
+					if close % 6 == 1:
+						print("CLOSE %d-%d %.2f %s %s %s" % [j, i, d, g.dice[i].position, g.dice[j].position, g.view.dice_state])
+		frames += 1
+	print("OVERLAPS frames=%d closest=%.2f pairs too close=%d" % [frames, worst, close])
 
 
 func _human() -> void:

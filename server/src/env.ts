@@ -9,6 +9,8 @@ export interface Env {
 	PUSH_PROJECT?: string;
 	PUSH_EMAIL?: string;
 	PUSH_KEY?: string;
+	PUSH_TEST?: string;
+	FRIENDS_TEST?: string;
 }
 
 export const LIMITS = { nick: 18, chat: 200, friends: 200, blocks: 500, requests: 50 };

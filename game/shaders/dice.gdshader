@@ -39,9 +39,9 @@ void fragment() {
 	ALBEDO = mix(body_color, f == 1 ? one_color : pip_color, hole) * (1.0 - rim * 0.35);
 	ROUGHNESS = mix(0.2, 0.35, hole);
 	METALLIC = 0.0;
-	rt_uv = SCREEN_UV;
-	vec4 info = rt_on > 0.5 ? texture(rt_light, SCREEN_UV) : vec4(1.0);
-	vec4 mirror = rt_on > 0.5 ? texture(rt_mirror, SCREEN_UV) : vec4(0.0);
+	vec4 mirror;
+	vec2 info = traced(SCREEN_UV, 2.0, length(VERTEX), mirror);
+	rt_shade = info.r;
 	vec3 bounce = (INV_VIEW_MATRIX * vec4(reflect(-VIEW, NORMAL), 0.0)).xyz;
 	vec3 wn = (INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz;
 	float sky = mix(0.45, 1.0, wn.y * 0.5 + 0.5);
@@ -54,8 +54,7 @@ void light() {
 	float vis = ATTENUATION;
 	if (LIGHT_IS_DIRECTIONAL) {
 		vis *= pool_light(world_pos);
-		if (rt_on > 0.5)
-			vis *= texture(rt_light, rt_uv).r;
+		vis *= rt_shade;
 	}
 	vec3 d;
 	vec3 s = brdf(NORMAL, VIEW, LIGHT, ALBEDO, ROUGHNESS, 0.0, 0.0, d);

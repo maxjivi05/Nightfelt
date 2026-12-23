@@ -12,7 +12,10 @@ var dealer := false
 var tone := Kit.BRASS
 var compact := false
 var room := 400.0
+var short := ""
+var brief := false
 var _shown := ""
+var _under := ""
 var open := false:
 	set(value):
 		open = value
@@ -33,7 +36,7 @@ var _glow := 0.0
 
 func _ready() -> void:
 	mouse_filter = MOUSE_FILTER_STOP if open else MOUSE_FILTER_IGNORE
-	custom_minimum_size = Vector2(300, 96)
+	custom_minimum_size = Vector2(220, 96)
 	size = custom_minimum_size
 
 
@@ -60,12 +63,17 @@ func refresh() -> void:
 	var f := Kit.font(false, 650)
 	var g := Kit.font(false, 500)
 	_shown = who
+	_under = short if brief and short != "" else detail
 	while _shown.length() > 2 and f.get_string_size(_shown, HORIZONTAL_ALIGNMENT_LEFT, -1, 32).x > room:
 		_shown = _shown.trim_suffix("…").left(-1).strip_edges() + "…"
-	var w := maxf(f.get_string_size(_shown, HORIZONTAL_ALIGNMENT_LEFT, -1, 32).x, g.get_string_size(detail, HORIZONTAL_ALIGNMENT_LEFT, -1, 28).x)
+	var w := maxf(f.get_string_size(_shown, HORIZONTAL_ALIGNMENT_LEFT, -1, 32).x, g.get_string_size(_under, HORIZONTAL_ALIGNMENT_LEFT, -1, 28).x)
 	var extra := f.get_string_size(score, HORIZONTAL_ALIGNMENT_LEFT, -1, 38).x + 30 if score != "" else 0.0
 	size = Vector2(96 + 14 + w + extra + 26, 96)
 	queue_redraw()
+
+
+func room_used() -> float:
+	return Kit.font(false, 650).get_string_size(_shown, HORIZONTAL_ALIGNMENT_LEFT, -1, 32).x
 
 
 func _draw() -> void:
@@ -87,10 +95,10 @@ func _draw() -> void:
 		var letter := who.left(1).to_upper()
 		var lw := display.get_string_size(letter, HORIZONTAL_ALIGNMENT_LEFT, -1, 42)
 		draw_string(display, c + Vector2(-lw.x * 0.5, 14), letter, HORIZONTAL_ALIGNMENT_LEFT, -1, 42, tone.lightened(0.35))
-	var one := detail == ""
+	var one := _under == ""
 	draw_string(Kit.font(false, 650), Vector2(106, 59 if one else 43), _shown, HORIZONTAL_ALIGNMENT_LEFT, -1, 32, Kit.IVORY)
 	if not one:
-		draw_string(Kit.font(false, 500), Vector2(106, 76), detail, HORIZONTAL_ALIGNMENT_LEFT, -1, 28, Kit.MUTED)
+		draw_string(Kit.font(false, 500), Vector2(106, 76), _under, HORIZONTAL_ALIGNMENT_LEFT, -1, 28, Kit.MUTED)
 	if score != "":
 		var sw := Kit.font(false, 650).get_string_size(score, HORIZONTAL_ALIGNMENT_LEFT, -1, 38).x
 		draw_string(Kit.font(false, 650), Vector2(size.x - sw - 28, 61), score, HORIZONTAL_ALIGNMENT_LEFT, -1, 38, Kit.BRASS)

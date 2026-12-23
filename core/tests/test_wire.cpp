@@ -21,6 +21,56 @@ static Bytes secret_view(const Game &g, int seat, uint64_t seed) {
 	return out;
 }
 
+static long play_on(const std::string &kind, Game &g, Rng &rng) {
+	long moves = 0;
+	std::vector<Move> open;
+	std::vector<float> logits;
+	View v;
+	for (int hands = 0; hands < 2; ++hands) {
+		int guard = 0;
+		while (!g.hand_over()) {
+			g.view(v);
+			for (int i = 0; i < 6; ++i) {
+				Move m = Move::of(Mt(1 + rng.below(uint32_t(Mt::Bank))), int(rng.below(30)));
+				for (int j = int(rng.below(6)); j > 0; --j)
+					m.add(int(rng.below(256)));
+				g.is_legal(m);
+			}
+			g.candidates(open);
+			if (open.empty()) {
+				fail(kind, "accepted snapshot has no move", v.phase, g.turn());
+				return moves;
+			}
+			g.priors(open, logits, Profile());
+			if (!rng.below(12)) {
+				auto guess = g.clone();
+				guess->determinize(g.turn(), rng);
+				guess->log_likelihood(g.turn(), Profiles());
+			}
+			const Move m = rng.below(3) ? g.rollout_move(rng, Profile()) : open[rng.below(uint32_t(open.size()))];
+			if (!g.is_legal(m)) {
+				fail(kind, "accepted snapshot leads to an illegal move", v.phase, g.turn());
+				return moves;
+			}
+			g.apply(m);
+			++moves;
+			if (++guard > 20000) {
+				fail(kind, "accepted snapshot never ends", v.phase, g.turn());
+				return moves;
+			}
+		}
+		double out[MAX_PLAYERS] = {};
+		g.utilities(out);
+		Profiles known;
+		g.learn(known);
+		g.view(v);
+		if (g.match_over())
+			break;
+		g.next_hand();
+	}
+	return moves;
+}
+
 static void check(const std::string &kind, int seats, const Options &options, int matches) {
 	long states = 0;
 	size_t largest = 0;
@@ -86,6 +136,15 @@ static void check(const std::string &kind, int seats, const Options &options, in
 				g->apply(g->rollout_move(rng, Profile()));
 			}
 			++hands;
+			Bytes end;
+			g->snapshot(end);
+			if (!make_game(kind, seats, options)->restore(end.data(), end.size()))
+				fail(kind, "restore refused a finished hand", "done", -1);
+			for (int seat = 0; seat < seats; ++seat) {
+				const Bytes seen = secret_view(*g, seat, rng.next());
+				if (!make_game(kind, seats, options)->restore(seen.data(), seen.size()))
+					fail(kind, "seat could not load a finished hand", "done", seat);
+			}
 			if (g->match_over())
 				break;
 			g->next_hand();
@@ -104,29 +163,54 @@ static void check(const std::string &kind, int seats, const Options &options, in
 			}
 	}
 	Rng noise(3);
-	auto g = make_game(kind, seats, options);
-	g->start_match(1);
-	for (int i = 0; i < 25 && !g->hand_over(); ++i)
-		g->apply(g->rollout_move(noise, Profile()));
-	Bytes base;
-	g->snapshot(base);
-	for (int i = 0; i < 6000; ++i) {
-		Bytes b = base;
-		for (int k = 0; k < 3; ++k)
-			b[noise.below(uint32_t(b.size()))] = uint8_t(noise.next());
-		auto c = make_game(kind, seats, options);
-		if (c->restore(b.data(), b.size())) {
-			View v;
-			c->view(v);
-			for (int type = 1; type <= int(Mt::Bank); ++type)
-				for (int n = 0; n < 6; ++n) {
-					Move m = Move::of(Mt(type), int(noise.below(30)));
-					for (int j = 0; j < n; ++j)
-						m.add(int(noise.below(256)));
-					c->is_legal(m);
+	long tried = 0;
+	long taken = 0;
+	long applied = 0;
+	for (int round = 0; round < 60; ++round) {
+		auto g = make_game(kind, seats, options);
+		g->start_match(uint64_t(round) + 1);
+		for (int i = int(noise.below(90)); i > 0; --i) {
+			if (g->match_over())
+				break;
+			if (g->hand_over())
+				g->next_hand();
+			else
+				g->apply(g->rollout_move(noise, Profile()));
+		}
+		Bytes base;
+		g->snapshot(base);
+		if (round % 2)
+			base = secret_view(*g, int(noise.below(uint32_t(seats))), noise.next());
+		for (int i = 0; i < 150; ++i) {
+			Bytes b = base;
+			const uint32_t size = uint32_t(b.size());
+			for (int k = 1 + int(noise.below(3)); k > 0; --k) {
+				uint8_t &x = b[noise.below(size)];
+				switch (noise.below(4)) {
+					case 0:
+						x = uint8_t(noise.next());
+						break;
+					case 1:
+						x = uint8_t(noise.below(60));
+						break;
+					case 2:
+						x = uint8_t(x + (noise.below(2) ? 1 : -1));
+						break;
+					default:
+						std::swap(x, b[noise.below(size)]);
 				}
+			}
+			++tried;
+			auto c = make_game(kind, seats, options);
+			if (!c->restore(b.data(), b.size()))
+				continue;
+			++taken;
+			applied += play_on(kind, *c, noise);
 		}
 	}
+	if (!taken || !applied)
+		fail(kind, "no corrupted snapshot was playable", "", -1);
+	std::printf("%-13s corrupted=%ld accepted=%ld moves after=%ld\n", kind.c_str(), tried, taken, applied);
 	std::printf("%-13s seats=%d states=%ld largest=%zu bytes\n", kind.c_str(), seats, states, largest);
 }
 
@@ -135,13 +219,21 @@ int main() {
 	check("blackbird", 4, {}, 40);
 	check("blackbird", 4, { { "ruleset", 2 } }, 20);
 	check("spades", 4, { { "blind_nil", 0 } }, 40);
+	check("spades", 4, { { "target", 1000 } }, 20);
 	check("hearts", 4, {}, 40);
 	check("euchre", 4, {}, 60);
 	check("rummy", 2, {}, 40);
 	check("rummy", 4, {}, 30);
 	check("shanghai", 3, {}, 12);
 	check("shanghai", 5, {}, 6);
+	check("hearts", 4, { { "jack_diamonds", 1 }, { "moon", 1 } }, 20);
+	check("euchre", 4, { { "stick_dealer", 0 } }, 40);
+	check("blackbird", 4, { { "ruleset", 1 } }, 20);
+	check("spades", 4, { { "bags", 0 } }, 20);
+	check("rummy", 3, { { "reshuffle", 1 } }, 20);
+	check("shanghai", 4, { { "buys", 6 }, { "buy_penalty", 3 } }, 6);
 	check("ten_thousand", 3, {}, 20);
+	check("ten_thousand", 2, { { "three_farkles", 1 }, { "opening", 0 }, { "target", 1000 } }, 30);
 	std::printf("%s (%d failures)\n", failures ? "FAILED" : "PASSED", failures);
 	return failures ? 1 : 0;
 }

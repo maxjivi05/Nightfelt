@@ -39,8 +39,7 @@ func _ready() -> void:
 	if here:
 		_add(tr("Unmute voice") if Online.is_muted(id) else tr("Mute voice"), func(): Online.mute(id, not Online.is_muted(id)))
 	if _voice and _voice.on and not _voice.is_player_muted(_seat):
-		var c := Kit.column(14)
-		c.add_child(Kit.label(tr("Voice volume"), 34, Kit.IVORY, false, 600))
+		var c := Kit.option(tr("Voice volume"))
 		c.add_child(Kit.segments([["50%", 0.5], ["100%", 1.0], ["150%", 1.5], ["200%", 2.0]], _voice.get_player_volume(_seat), func(v): _voice.set_player_volume(_seat, v)))
 		body.add_child(c)
 		body.move_child(c, 0)
