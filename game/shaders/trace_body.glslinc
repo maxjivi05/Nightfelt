@@ -1,0 +1,304 @@
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+struct Box {
+	vec4 r0;
+	vec4 r1;
+	vec4 r2;
+	vec4 size;
+	vec4 info;
+	ivec4 look;
+};
+
+layout(set = 0, binding = 0, std140) uniform Params {
+	mat4 view_to_world;
+	mat4 prev_world_to_clip;
+	vec4 lens;
+	vec4 lamp;
+	vec4 table;
+	vec4 felt;
+	vec4 pool;
+	ivec4 counts;
+} P;
+layout(set = 0, binding = 1, std430) readonly buffer Boxes {
+	Box boxes[];
+};
+layout(set = 0, binding = 2, rgba16f) uniform restrict writeonly image2D out_light;
+layout(set = 0, binding = 3, rgba16f) uniform restrict writeonly image2D out_mirror;
+layout(set = 0, binding = 4, rgba32f) uniform restrict writeonly image2D out_pos;
+layout(set = 0, binding = 5) uniform sampler2DArray faces;
+layout(set = 0, binding = 6) uniform sampler2DArray backs;
+#ifdef HARDWARE
+layout(set = 0, binding = 7) uniform accelerationStructureEXT scene;
+#endif
+
+const float FAR = 1e9;
+
+float ign(vec2 p) {
+	return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+
+vec2 rand2(ivec2 px, int k) {
+	float n = float(P.counts.y & 63) + float(k) * 17.0;
+	vec2 q = vec2(px) + 5.588238 * n;
+	return vec2(ign(q), ign(q.yx + 47.13));
+}
+
+vec3 local_point(Box b, vec3 p) {
+	return vec3(dot(b.r0, vec4(p, 1.0)), dot(b.r1, vec4(p, 1.0)), dot(b.r2, vec4(p, 1.0)));
+}
+
+vec3 local_dir(Box b, vec3 d) {
+	return vec3(dot(b.r0.xyz, d), dot(b.r1.xyz, d), dot(b.r2.xyz, d));
+}
+
+float hit_box(Box b, vec3 o, vec3 d, float limit, out vec3 n, out vec3 lp) {
+	vec3 lo = local_point(b, o);
+	vec3 ld = local_dir(b, d);
+	vec3 inv = 1.0 / (ld + vec3(equal(ld, vec3(0.0))) * 1e-9);
+	vec3 a = (-b.size.xyz - lo) * inv;
+	vec3 c = (b.size.xyz - lo) * inv;
+	vec3 lo3 = min(a, c);
+	vec3 hi3 = max(a, c);
+	float t0 = max(max(lo3.x, lo3.y), lo3.z);
+	float t1 = min(min(hi3.x, hi3.y), hi3.z);
+	if (t1 < max(t0, 0.0) || t0 > limit || t0 < 1e-4)
+		return FAR;
+	lp = lo + ld * t0;
+	vec2 q = abs(lp.xz) - b.size.xz + b.size.w;
+	if (length(max(q, 0.0)) > b.size.w + 1e-4)
+		return FAR;
+	vec3 axis = step(vec3(t0 - 1e-6), lo3) * -sign(ld);
+	n = normalize(axis.x * b.r0.xyz + axis.y * b.r1.xyz + axis.z * b.r2.xyz);
+	return t0;
+}
+
+int nearest_box(vec3 o, vec3 d, float limit, int skip, out float t, out vec3 n, out vec3 lp) {
+	int found = -1;
+	t = limit;
+#ifdef HARDWARE
+	rayQueryEXT rq;
+	rayQueryInitializeEXT(rq, scene, gl_RayFlagsNoneEXT, 0xFF, o, 1e-4, d, limit);
+	while (rayQueryProceedEXT(rq)) {
+		int i = rayQueryGetIntersectionInstanceCustomIndexEXT(rq, false);
+		if (i == skip)
+			continue;
+		vec3 n2;
+		vec3 l2;
+		float k = hit_box(boxes[i], o, d, t, n2, l2);
+		if (k < t) {
+			t = k;
+			n = n2;
+			lp = l2;
+			found = i;
+			rayQueryConfirmIntersectionEXT(rq);
+		}
+	}
+#else
+	for (int i = 0; i < P.counts.x; ++i) {
+		if (i == skip)
+			continue;
+		Box b = boxes[i];
+		vec3 to = b.info.xyz - o;
+		float along = dot(to, d);
+		if (dot(to, to) - along * along > b.info.w)
+			continue;
+		vec3 n2;
+		vec3 l2;
+		float k = hit_box(b, o, d, t, n2, l2);
+		if (k < t) {
+			t = k;
+			n = n2;
+			lp = l2;
+			found = i;
+		}
+	}
+#endif
+	return found;
+}
+
+bool any_box(vec3 o, vec3 d, float limit, int skip) {
+	float t;
+	vec3 n;
+	vec3 lp;
+	return nearest_box(o, d, limit, skip, t, n, lp) >= 0;
+}
+
+float edge_offset(vec2 p) {
+	vec2 q = abs(p) - P.table.xy + P.table.z;
+	return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - P.table.z;
+}
+
+float rail_height(float o) {
+	if (o < 0.0)
+		return 0.0;
+	float up = smoothstep(0.06, 0.22, o);
+	float down = 1.0 - smoothstep(0.50, 0.80, o) * smoothstep(0.50, 0.80, o);
+	return 0.131 * up * down - smoothstep(0.76, 0.82, o) * 3.0;
+}
+
+vec3 rail_normal(vec2 p) {
+	float e = 0.012;
+	float hx = rail_height(edge_offset(p + vec2(e, 0.0))) - rail_height(edge_offset(p - vec2(e, 0.0)));
+	float hz = rail_height(edge_offset(p + vec2(0.0, e))) - rail_height(edge_offset(p - vec2(0.0, e)));
+	return normalize(vec3(-hx, 2.0 * e, -hz));
+}
+
+bool rail_blocks(vec3 o, vec3 d) {
+	if (d.y <= 0.001 || o.y > 0.13)
+		return false;
+	float reach = (0.133 - o.y) / d.y;
+	if (edge_offset(o.xz + d.xz * reach) < 0.0)
+		return false;
+	for (int i = 1; i <= 5; ++i) {
+		vec3 p = o + d * reach * (float(i) / 5.0);
+		if (p.y < rail_height(edge_offset(p.xz)) - 0.004)
+			return true;
+	}
+	return false;
+}
+
+float pool_light(vec3 p) {
+	vec2 d = (p.xz - P.pool.xy) / P.pool.zw;
+	return mix(0.16, 1.0, exp(-dot(d, d) * 1.15));
+}
+
+vec3 felt_color(vec3 p) {
+	float d = abs(edge_offset(p.xz) + 0.42);
+	return mix(P.felt.rgb, vec3(0.5, 0.35, 0.14), 1.0 - smoothstep(0.012, 0.018, d));
+}
+
+struct Surface {
+	vec3 p;
+	vec3 n;
+	int box;
+	float gloss;
+	float t;
+};
+
+vec3 shade_hit(int box, vec3 lp, vec3 n, vec3 p) {
+	Box b = boxes[box];
+	vec3 c = vec3(0.86, 0.82, 0.74);
+	if (b.look.z == 0) {
+		vec2 uv = lp.xz / (b.size.xz * 2.0) + 0.5;
+		if (lp.y > 0.0)
+			c = b.look.w == 0 ? textureLod(faces, vec3(uv, float(b.look.x)), 1.5).rgb : c;
+		else
+			c = textureLod(backs, vec3(1.0 - uv.x, uv.y, float(b.look.y)), 1.5).rgb;
+	}
+	float nl = max(dot(n, P.lamp.xyz), 0.0);
+	return c * (nl * 0.68 * pool_light(p) + 0.12);
+}
+
+Surface primary(vec3 o, vec3 d) {
+	Surface s;
+	s.box = -1;
+	s.gloss = 0.0;
+	s.t = FAR;
+	s.n = vec3(0.0, 1.0, 0.0);
+	if (d.y < -1e-4) {
+		float t = (0.0 - o.y) / d.y;
+		vec3 p = o + d * t;
+		vec3 top = o + d * ((0.131 - o.y) / d.y);
+		if (edge_offset(top.xz) > 0.0 || edge_offset(p.xz) > 0.0) {
+			vec3 q = top;
+			for (int i = 0; i < 8; ++i) {
+				float h = max(rail_height(edge_offset(q.xz)), -0.4);
+				q = mix(q, o + d * ((h - o.y) / d.y), 0.7);
+			}
+			if (edge_offset(q.xz) > 0.0) {
+				p = q;
+				t = dot(p - o, d);
+				s.n = rail_normal(p.xz);
+				s.gloss = 1.0;
+			}
+		}
+		s.t = t;
+		s.p = p;
+	}
+	float t;
+	vec3 n;
+	vec3 lp;
+	int b = nearest_box(o, d, min(s.t, 200.0), -1, t, n, lp);
+	if (b >= 0) {
+		s.box = b;
+		s.t = t;
+		s.p = o + d * t;
+		s.n = n;
+		s.gloss = 0.7;
+	}
+	return s;
+}
+
+mat3 frame_of(vec3 n) {
+	vec3 up = abs(n.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+	vec3 t = normalize(cross(up, n));
+	return mat3(t, cross(n, t), n);
+}
+
+void main() {
+	ivec2 size = imageSize(out_light);
+	ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+	if (px.x >= size.x || px.y >= size.y)
+		return;
+	vec2 uv = (vec2(px) + 0.5) / vec2(size);
+	vec2 ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+	vec3 o = P.view_to_world[3].xyz;
+	vec3 d = normalize(mat3(P.view_to_world) * vec3(ndc * P.lens.xy, -1.0));
+	Surface s = primary(o, d);
+	if (s.t > 100.0 || (s.box < 0 && s.p.y < -0.3)) {
+		imageStore(out_light, px, vec4(1.0));
+		imageStore(out_mirror, px, vec4(0.0));
+		imageStore(out_pos, px, vec4(0.0, -99.0, 0.0, 0.0));
+		return;
+	}
+	vec3 from = s.p + s.n * 0.0025;
+	mat3 lf = frame_of(P.lamp.xyz);
+	float lit = 0.0;
+	float open = 0.0;
+	int rays = P.counts.z;
+	for (int i = 0; i < rays; ++i) {
+		vec2 r = rand2(px, i);
+		float a = r.x * 6.2831853;
+		float q = sqrt(r.y) * P.lamp.w;
+		vec3 l = normalize(P.lamp.xyz + lf[0] * cos(a) * q + lf[1] * sin(a) * q);
+		if (dot(l, s.n) > 0.0 && !any_box(from, l, 12.0, s.box) && !rail_blocks(from, l))
+			lit += 1.0;
+		vec2 u = rand2(px, i + 31);
+		float ca = u.x * 6.2831853;
+		float cr = sqrt(u.y);
+		vec3 h = frame_of(s.n) * vec3(cos(ca) * cr, sin(ca) * cr, sqrt(1.0 - u.y));
+		float t;
+		vec3 n;
+		vec3 lp;
+		int b = nearest_box(from, h, 1.1, s.box, t, n, lp);
+		float blocked = b >= 0 ? 1.0 - t / 1.1 : 0.0;
+		if (s.gloss < 0.9 && rail_blocks(from, h))
+			blocked = max(blocked, 0.75);
+		open += 1.0 - blocked * blocked;
+	}
+	lit /= float(rays);
+	open /= float(rays);
+	vec4 mirror = vec4(0.0);
+	if (s.gloss > 0.0 && P.counts.w > 0) {
+		vec2 r = rand2(px, 77);
+		float spread = s.box >= 0 ? 0.10 : 0.025;
+		vec3 m = normalize(s.n + frame_of(s.n) * vec3((r - 0.5) * spread, 0.0));
+		vec3 rd = reflect(d, m);
+		if (dot(rd, s.n) > 0.0) {
+			float t;
+			vec3 n;
+			vec3 lp;
+			int b = nearest_box(from, rd, 14.0, s.box, t, n, lp);
+			if (b >= 0) {
+				mirror = vec4(shade_hit(b, lp, n, from + rd * t), 1.0);
+			} else if (rd.y < -0.002) {
+				vec3 fp = from + rd * (-from.y / rd.y);
+				if (edge_offset(fp.xz) < 0.0)
+					mirror = vec4(felt_color(fp) * (0.62 * pool_light(fp) + 0.08), 1.0);
+			}
+		}
+	}
+	imageStore(out_light, px, vec4(lit, open, s.gloss, 1.0));
+	imageStore(out_mirror, px, mirror);
+	imageStore(out_pos, px, vec4(s.p, float(s.box + 2)));
+}

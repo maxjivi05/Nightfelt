@@ -1,0 +1,124 @@
+extends Node
+
+var world: World
+var layer: CanvasLayer
+var root: Control
+var home: Home
+var game: Match
+var hud: Hud
+var fps: Label
+var _last := {}
+
+
+func _ready() -> void:
+	var args := {}
+	for a in OS.get_cmdline_user_args():
+		var kv := a.split("=")
+		args[kv[0]] = kv[1] if kv.size() > 1 else "1"
+		if a.begins_with("set:"):
+			Config.persist = false
+			Config.data.graphics[kv[0].substr(4)] = float(kv[1])
+	_scale_ui()
+	world = World.new()
+	add_child(world)
+	layer = CanvasLayer.new()
+	add_child(layer)
+	root = Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(root)
+	fps = Kit.label("", 28, Kit.MUTED)
+	fps.position = Vector2(30, 8)
+	layer.add_child(fps)
+	get_viewport().size_changed.connect(_resize)
+	_resize()
+	if args.has("out") or args.has("tour") or args.has("soak"):
+		Config.persist = false
+		var d: Node = load("res://dev/director.gd").new()
+		d.set("main", self)
+		d.set("args", args)
+		add_child(d)
+		return
+	show_home()
+
+
+func _scale_ui() -> void:
+	var dpi := DisplayServer.screen_get_dpi()
+	if OS.has_feature("mobile") and dpi > 0:
+		var short := minf(DisplayServer.window_get_size().x, DisplayServer.window_get_size().y) / dpi
+		get_window().content_scale_factor = clampf(2.9 / maxf(short, 0.1), 0.62, 1.0)
+
+
+func _resize() -> void:
+	var v := get_viewport().get_visible_rect().size
+	world.frame(v)
+
+
+func _process(_delta: float) -> void:
+	fps.visible = int(Config.get_value("graphics", "show_fps")) > 0
+	if fps.visible:
+		fps.text = "%d fps" % Engine.get_frames_per_second()
+
+
+func show_home() -> void:
+	home = Home.new(world)
+	root.add_child(home)
+	home.chosen.connect(start)
+	home.resumed.connect(func():
+		var saved = Config.load_match()
+		start(saved.engine.kind, int(saved.engine.players), saved.engine.options, saved))
+	home.open_settings.connect(func(): root.add_child(SettingsSheet.new()))
+
+
+func start(kind: String, players: int, options: Dictionary, saved = null, auto := false) -> void:
+	home = null
+	_last = {"kind": kind, "players": players, "options": options}
+	game = Match.new()
+	game.autoplay = auto
+	add_child(game)
+	game.seats = players
+	game.kind = kind
+	game.world = world
+	var began := game
+	if saved:
+		game.people = saved.people
+	game.begin(world, kind, players, options, saved)
+	hud = Hud.new(began, world)
+	root.add_child(hud)
+	hud.leave.connect(leave)
+	hud.rematch.connect(func():
+		var l := _last
+		_drop_table()
+		start(l.kind, l.players, l.options))
+	hud.open_settings.connect(func():
+		game.paused = true
+		var s := SettingsSheet.new()
+		s.closed.connect(func(): if game: game.paused = false)
+		root.add_child(s))
+	hud.open_rules.connect(func():
+		game.paused = true
+		var s := Home.rules_sheet(game.kind)
+		s.closed.connect(func(): if game: game.paused = false)
+		root.add_child(s))
+
+
+func _drop_table() -> void:
+	if hud:
+		hud.queue_free()
+		hud = null
+	if game:
+		game.close()
+		game = null
+
+
+func leave() -> void:
+	_drop_table()
+	show_home()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		if hud:
+			hud._open_menu()
+		elif home:
+			get_tree().quit()

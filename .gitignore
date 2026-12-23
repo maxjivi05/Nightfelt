@@ -1,0 +1,14 @@
+.tools/
+.godot/
+build/
+*.o
+*.os
+.sconsign*
+game/bin/
+*.apk
+*.aab
+*.ipa
+*.idsig
+*.keystore
+export_credentials.cfg
+android/

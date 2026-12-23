@@ -1,0 +1,665 @@
+class_name Hud
+extends Control
+
+signal leave
+signal open_settings
+signal open_rules
+
+var game: Match
+var world: World
+var plates: Array[Plate] = []
+var _top: HBoxContainer
+var _status: PanelContainer
+var _status_row: HBoxContainer
+var _actions: Container
+var _panel: PanelContainer
+var _toast: PanelContainer
+var _corner: Container
+var _bid := 0
+var _margins := Vector4.ZERO
+var _message: Label
+
+const TONES := [Color("d8a650"), Color("6f9ee8"), Color("79cfa0"), Color("e0828a"), Color("b492dd")]
+
+
+func _init(m: Match, w: World) -> void:
+	game = m
+	world = w
+
+
+func _ready() -> void:
+	set_anchors_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_top = Kit.row(20)
+	add_child(_top)
+	var menu := Kit.icon_button("menu", tr("Menu"))
+	menu.pressed.connect(_open_menu)
+	_top.add_child(menu)
+	_status = PanelContainer.new()
+	_status.add_theme_stylebox_override("panel", Kit.box(Color(Kit.PANEL, 0.88), 54, Color(Kit.IVORY, 0.10), 2, Vector2(40, 14), 16))
+	_status.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_status_row = Kit.row(18)
+	_status_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	_status_row.custom_minimum_size.y = 76
+	_status_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_status.add_child(_status_row)
+	add_child(_status)
+	_corner = Kit.row(16)
+	add_child(_corner)
+	if not game.is_dice():
+		var sort := Kit.icon_button("sort", tr("Sort hand"))
+		sort.pressed.connect(game.resort)
+		_corner.add_child(sort)
+	if Config.get_value("play", "hints"):
+		var h := Kit.icon_button("hint", tr("Hint"))
+		h.pressed.connect(_hint)
+		_corner.add_child(h)
+	for s in game.seats:
+		var p := Plate.new()
+		p.seat = s
+		p.who = game.people[s].name
+		p.tone = TONES[s] if not Games.INFO[game.kind].teams else (TONES[0] if s % 2 == 0 else TONES[1])
+		add_child(p)
+		plates.append(p)
+	game.state_changed.connect(refresh)
+	game.human_turn.connect(_on_turn)
+	game.human_done.connect(_clear)
+	game.said.connect(func(seat, text, tone): plates[seat].say(text, tone, plates[seat].position.y < size.y * 0.45))
+	game.note.connect(toast)
+	game.hand_finished.connect(_summary)
+	game.selection_changed.connect(_offer)
+	resized.connect(layout)
+	world.framed.connect(layout)
+	layout.call_deferred()
+
+
+func layout() -> void:
+	if not is_inside_tree():
+		return
+	var v := get_viewport_rect().size
+	_margins = Kit.safe_margins(v)
+	var l := _margins.x + 28
+	var t := _margins.y + 24
+	_top.position = Vector2(l, t)
+	_corner.reset_size()
+	_corner.position = Vector2(v.x - _margins.z - 28 - _corner.size.x, t)
+	game.set_area(Rect2(_margins.x, _margins.y, v.x - _margins.x - _margins.z, v.y - _margins.y - _margins.w))
+	refresh()
+	_place_floating()
+
+
+func _place_floating() -> void:
+	var v := get_viewport_rect().size
+	_status.reset_size()
+	_status.position = Vector2((v.x - _status.size.x) * 0.5, _margins.y + 24)
+	if not world.portrait or _status.position.x < 160:
+		_status.position = Vector2(_margins.x + 156, _margins.y + 24)
+	for p in plates:
+		p.refresh()
+		p.position = _plate_spot(p, v)
+	if _actions:
+		_actions.reset_size()
+		_actions.position = _action_spot(_actions.size, v)
+	if _panel:
+		_panel.reset_size()
+		_panel.position = (v - _panel.size) * 0.5
+	if _message:
+		_message.reset_size()
+		_message.position = _message_spot(v)
+
+
+func _hand_top(v: Vector2) -> float:
+	if game.is_dice():
+		return v.y - _margins.w - 190
+	var n := maxi(game.hand(0).size(), 1)
+	var m := game.hand_metrics(n)
+	var h: float = m.height
+	if world.portrait:
+		return v.y - _margins.w - h * (1.10 if m.rows == 1 else 1.56) - 24
+	return v.y - _margins.w - h * 0.94
+
+
+func _action_spot(s: Vector2, v: Vector2) -> Vector2:
+	if world.portrait or game.is_dice():
+		return Vector2((v.x - s.x) * 0.5, _hand_top(v) - s.y - 34) if not game.is_dice() else Vector2((v.x - s.x) * 0.5, v.y - _margins.w - s.y - 40)
+	return Vector2(v.x - _margins.z - s.x - 34, v.y - _margins.w - s.y - 34)
+
+
+func _message_spot(v: Vector2) -> Vector2:
+	var y: float = (_actions.position.y if _actions and world.portrait else _hand_top(v)) - _message.size.y - 18
+	if game.is_dice() and _actions:
+		y = _actions.position.y - _message.size.y - 16
+	return Vector2((v.x - _message.size.x) * 0.5, y)
+
+
+func _plate_spot(p: Plate, v: Vector2) -> Vector2:
+	var pad := 24.0
+	if p.seat == Match.ME:
+		if world.portrait:
+			var y := _hand_top(v) - p.size.y - (184 if not game.is_dice() else 130)
+			return Vector2(_margins.x + pad, y)
+		return Vector2(_margins.x + 34, v.y - _margins.w - p.size.y - 34)
+	var side := game.seat_side(p.seat)
+	var a := world.camera.unproject_position(game.seat_anchor(p.seat))
+	var at: Vector2
+	if absf(side.x) > 0.9 and side.y > -0.6 and game.seats != 3:
+		at = Vector2(a.x - p.size.x * 0.5, a.y - (260.0 if world.portrait else 230.0) - p.size.y * 0.5)
+	elif world.portrait:
+		at = Vector2(a.x - p.size.x * 0.5, a.y - 104 - p.size.y)
+	elif game.is_dice():
+		at = Vector2(a.x - p.size.x * 0.5, a.y - p.size.y * 0.5)
+	else:
+		at = Vector2(a.x + (190.0 if side.x >= 0 else -190.0 - p.size.x), a.y - p.size.y * 0.5)
+	return at.clamp(Vector2(_margins.x + pad, _margins.y + 150), Vector2(v.x - _margins.z - p.size.x - pad, v.y - 200))
+
+
+func refresh() -> void:
+	var view: Dictionary = game.view
+	if view.is_empty():
+		return
+	var teams: bool = Games.INFO[game.kind].teams
+	for p in plates:
+		p.active = view.turn == p.seat and not view.hand_over
+		p.dealer = view.dealer == p.seat and not game.is_dice()
+		p.score = "" if teams else _number(view.scores[p.seat])
+		p.detail = _detail(p.seat, view)
+		p.refresh()
+	for c in _status_row.get_children():
+		c.queue_free()
+		_status_row.remove_child(c)
+	if teams:
+		_status_row.add_child(Kit.label(tr("You"), 30, Kit.MUTED))
+		_status_row.add_child(Kit.label(_number(view.scores[0]), 44, Kit.BRASS, false, 700))
+		_status_row.add_child(Kit.label(_number(view.scores[1]), 44, TONES[1], false, 700))
+		_status_row.add_child(Kit.label(tr("Them"), 30, Kit.MUTED))
+	else:
+		_status_row.add_child(Kit.label(_heading(view), 34, Kit.IVORY, false, 600))
+	if view.trump >= 0 and game.kind in ["blackbird", "euchre"]:
+		var line := ColorRect.new()
+		line.color = Color(Kit.IVORY, 0.18)
+		line.custom_minimum_size = Vector2(2, 48)
+		line.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		_status_row.add_child(line)
+		_status_row.add_child(Kit.picture(Games.suit_icon(game.kind, view.trump), 46, Games.suit_color(game.kind, view.trump)))
+		if game.kind == "blackbird" and view.contract > 0:
+			_status_row.add_child(Kit.label(str(view.contract), 38, Kit.IVORY, false, 650))
+	_place_floating()
+
+
+func _heading(view: Dictionary) -> String:
+	if game.is_dice():
+		return tr("First to %s") % _number(view.contract)
+	if game.kind == "shanghai":
+		return tr("Deal %d: %s") % [view.hand_no, _contract(view.contract_text)]
+	if game.kind == "hearts":
+		return tr("Hand %d") % view.hand_no
+	return tr("Hand %d, to %d") % [view.hand_no, int(game.options.get("target", 100))]
+
+
+func _contract(text: String) -> String:
+	return text.replace(", ", " + ")
+
+
+func _detail(seat: int, view: Dictionary) -> String:
+	match game.kind:
+		"blackbird":
+			if view.phase == "bid":
+				return str(view.bids[seat]) if view.bids[seat] > 0 else ""
+			if view.contract_player == seat:
+				return tr("Bid %d") % view.contract
+			return ""
+		"spades":
+			if view.bids[seat] < 0:
+				return ""
+			return tr("%d of %s") % [view.tricks[seat], tr("nil") if view.bids[seat] == 0 else str(view.bids[seat])]
+		"hearts":
+			return ""
+		"euchre":
+			if view.trump < 0:
+				return ""
+			var made: String = tr("Maker, ") if view.contract_player == seat else ""
+			return made + tr("%d tricks") % view.tricks[seat] if made != "" or view.tricks[seat] > 0 else ""
+		"shanghai":
+			return tr("%d cards, %d buys") % [game.hand(seat).size(), view.buys_left[seat]] if not view.buys_left.is_empty() else ""
+		"rummy":
+			return tr("%d cards") % game.hand(seat).size()
+	return ""
+
+
+static func _number(n: int) -> String:
+	var s := str(absi(n))
+	if s.length() > 3:
+		s = s.insert(s.length() - 3, ",")
+	return ("−" if n < 0 else "") + s
+
+
+func _say(text: String) -> void:
+	if _message:
+		_message.queue_free()
+		_message = null
+	if text == "":
+		return
+	_message = Kit.label(text, 36, Kit.IVORY, false, 550)
+	_message.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.8))
+	_message.add_theme_constant_override("shadow_outline_size", 12)
+	_message.add_theme_constant_override("shadow_offset_y", 2)
+	add_child(_message)
+
+
+func _clear() -> void:
+	if _actions:
+		_actions.queue_free()
+		_actions = null
+	if _panel:
+		_panel.queue_free()
+		_panel = null
+	_say("")
+
+
+func _show_actions(list: Array) -> void:
+	if _actions:
+		_actions.queue_free()
+		_actions = null
+	if list.is_empty():
+		return
+	var tall := not world.portrait and list.size() > 2 and not game.is_dice()
+	_actions = Kit.column(16) if tall else Kit.row(20)
+	for a in list:
+		var b := Kit.button(a[0], a[2] if a.size() > 2 else false)
+		b.disabled = a.size() > 3 and a[3]
+		b.pressed.connect(a[1])
+		_actions.add_child(b)
+	add_child(_actions)
+
+
+func _on_turn() -> void:
+	_clear()
+	Sound.play("turn", 0.7)
+	Sound.buzz(18)
+	refresh()
+	_offer()
+
+
+func _move(type: String, a := 0, cards := PackedInt32Array()) -> void:
+	game.submit({"type": type, "a": a, "cards": cards})
+
+
+func _offer() -> void:
+	if not game.human:
+		return
+	var view := game.view
+	var chosen := PackedInt32Array(game.selected)
+	match view.phase:
+		"bid":
+			_bid_panel()
+		"nest":
+			_say(tr("Put five cards back"))
+			_show_actions([[tr("Put back %d of 5") % chosen.size(), _move.bind("discard", 0, chosen), true, not game.engine.is_legal({"type": "discard", "cards": chosen})]])
+		"name":
+			_suit_panel(tr("Name the trump colour"), [0, 1, 2, 3])
+		"give":
+			var way: String = {1: tr("left"), 2: tr("right"), 3: tr("across")}.get((int(view.hand_no) - 1) % 4 + 1, "")
+			_say(tr("Pass three cards %s") % way)
+			_show_actions([[tr("Pass %d of 3") % chosen.size(), _move.bind("give", 0, chosen), true, chosen.size() != 3]])
+		"order1":
+			var up := Games.suit(game.kind, view.up_card)
+			_say(tr("%s for trump?") % Games.suit_name(game.kind, up))
+			_show_actions([[tr("Pass"), _move.bind("pass")], [tr("Order it up") if view.dealer != 0 else tr("Pick it up"), _move.bind("order", 0), true], [tr("Alone"), _move.bind("order", 1)]])
+		"order2":
+			var open := []
+			for s in 4:
+				if game.engine.is_legal({"type": "name_suit", "a": s}):
+					open.append(s)
+			_suit_panel(tr("Name trump"), open, true)
+		"dealer_discard":
+			_say(tr("Discard one card"))
+			_show_actions([[tr("Discard"), _move.bind("discard", 0, chosen), true, chosen.size() != 1]])
+		"draw":
+			_say(tr("Draw a card"))
+			_show_actions([[tr("Stock"), _move.bind("draw_stock"), true], [tr("Discard pile"), _move.bind("draw_discard"), false, not game.engine.is_legal({"type": "draw_discard"})]])
+		"buy":
+			_say(tr("Buy this card for one more from the stock?"))
+			_show_actions([[tr("No thanks"), _move.bind("decline")], [tr("Buy"), _move.bind("buy"), true]])
+		"play":
+			if game.is_melding():
+				_meld_actions(chosen)
+			elif chosen.size() == 1:
+				_say("")
+				_show_actions([[tr("Play"), _move.bind("play", 0, chosen), true]])
+			else:
+				_say(tr("Your turn"))
+				_show_actions([])
+		"roll":
+			_say(tr("Your turn"))
+			_show_actions([[tr("Roll"), _move.bind("roll"), true]])
+		"keep", "choose":
+			var ready := game.dice_ready()
+			_say(tr("%s this turn") % _number(view.turn_points) if ready else tr("Tap the dice you want to keep"))
+			var bank := {"type": "bank"}
+			_show_actions([[tr("Bank %s") % _number(view.turn_points) if ready else tr("Bank"), _move.bind("bank"), false, not (ready and game.engine.is_legal(bank))],
+				[tr("Roll again"), _move.bind("roll"), true, not ready]])
+	_place_floating()
+
+
+func _meld_actions(chosen: PackedInt32Array) -> void:
+	var meld := {"type": "meld", "cards": chosen}
+	var list := []
+	if chosen.is_empty():
+		_say(tr("Meld, or discard to end your turn"))
+	else:
+		_say("")
+	var can: bool = chosen.size() >= 3 and game.engine.is_legal(meld)
+	if can:
+		list.append([tr("Lay down"), _move.bind("meld", 0, chosen), true])
+	if chosen.size() == 1:
+		var target := game.lay_off_target(chosen[0])
+		if target >= 0:
+			list.append([tr("Add to meld"), _move.bind("lay_off", target, chosen), true])
+		list.append([tr("Discard"), _move.bind("discard", 0, chosen), target < 0, not game.engine.is_legal({"type": "discard", "cards": chosen})])
+	elif not chosen.is_empty() and not can:
+		list.append([tr("Clear"), game.clear_selection])
+	_show_actions(list)
+
+
+func _bid_panel() -> void:
+	if _panel:
+		_panel.queue_free()
+	_panel = Kit.panel()
+	var c := Kit.column(28)
+	_panel.add_child(c)
+	var title := Kit.label(tr("Your bid"), 54, Kit.IVORY, true, 600)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	c.add_child(title)
+	if game.peeking:
+		var info := Kit.paragraph(tr("You're far enough behind to bid nil without looking."), 34)
+		info.custom_minimum_size.x = 620
+		info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		c.add_child(info)
+		var r := Kit.row()
+		r.alignment = BoxContainer.ALIGNMENT_CENTER
+		c.add_child(r)
+		var peek := Kit.button(tr("See my cards"), true)
+		peek.pressed.connect(func():
+			game.look()
+			_offer())
+		var blind := Kit.button(tr("Blind nil"))
+		blind.pressed.connect(func():
+			game.look()
+			_move("blind_nil"))
+		r.add_child(blind)
+		r.add_child(peek)
+	elif game.kind == "spades":
+		var grid := GridContainer.new()
+		grid.columns = 7
+		grid.add_theme_constant_override("h_separation", 12)
+		grid.add_theme_constant_override("v_separation", 12)
+		for n in 14:
+			var b := Kit.button(tr("Nil") if n == 0 else str(n), false, 38)
+			b.custom_minimum_size = Vector2(112, 104)
+			b.pressed.connect(_move.bind("bid", n))
+			grid.add_child(b)
+		c.add_child(grid)
+		if game.view.bids[2] >= 0:
+			var p := Kit.label(tr("%s bid %s") % [game.people[2].name, tr("nil") if game.view.bids[2] == 0 else str(game.view.bids[2])], 34, Kit.MUTED)
+			p.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			c.add_child(p)
+	else:
+		var low := 0
+		var high := 0
+		for v in range(5, 205, 5):
+			if game.engine.is_legal({"type": "bid", "a": v / 5}):
+				if low == 0:
+					low = v
+				high = v
+		_bid = low
+		var r := Kit.row(24)
+		r.alignment = BoxContainer.ALIGNMENT_CENTER
+		var number := Kit.label(str(_bid), 120, Kit.BRASS, true, 600)
+		number.custom_minimum_size.x = 250
+		number.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		var less := Kit.button("−", false, 60)
+		var more := Kit.button("+", false, 60)
+		var place := Kit.button(tr("Bid %d") % _bid, true)
+		place.custom_minimum_size.x = 260
+		var update := func(step: int):
+			_bid = clampi(_bid + step, low, high)
+			number.text = str(_bid)
+			place.text = tr("Bid %d") % _bid
+			less.disabled = _bid <= low
+			more.disabled = _bid >= high
+		less.pressed.connect(func(): update.call(-5))
+		more.pressed.connect(func(): update.call(5))
+		less.disabled = true
+		more.disabled = low >= high
+		r.add_child(less)
+		r.add_child(number)
+		r.add_child(more)
+		c.add_child(r)
+		var s := Kit.row(24)
+		s.alignment = BoxContainer.ALIGNMENT_CENTER
+		if game.engine.is_legal({"type": "pass"}):
+			var pass_button := Kit.button(tr("Pass"))
+			pass_button.custom_minimum_size.x = 260
+			pass_button.pressed.connect(_move.bind("pass"))
+			s.add_child(pass_button)
+		place.pressed.connect(func(): _move("bid", _bid / 5))
+		s.add_child(place)
+		c.add_child(s)
+	_pop(_panel)
+
+
+func _suit_panel(title: String, open: Array, euchre := false) -> void:
+	if _panel:
+		_panel.queue_free()
+	_panel = Kit.panel()
+	var c := Kit.column(30)
+	_panel.add_child(c)
+	var t := Kit.label(title, 50, Kit.IVORY, true, 600)
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	c.add_child(t)
+	var alone := [false]
+	var r := Kit.row(20)
+	r.alignment = BoxContainer.ALIGNMENT_CENTER
+	for s in open:
+		var b := Kit.icon_button("menu", Games.suit_name(game.kind, s), 160)
+		b.icon = Games.suit_icon(game.kind, s)
+		for k in ["icon_normal_color", "icon_hover_color", "icon_pressed_color", "icon_focus_color"]:
+			b.add_theme_color_override(k, Games.suit_color(game.kind, s))
+		b.add_theme_constant_override("icon_max_width", 90)
+		b.pressed.connect(func(): _move("name_suit", s + (16 if alone[0] else 0)))
+		r.add_child(b)
+	c.add_child(r)
+	if euchre:
+		var e := Kit.row(20)
+		e.alignment = BoxContainer.ALIGNMENT_CENTER
+		e.add_child(Kit.segments([[tr("With partner"), 0], [tr("Alone"), 1]], 0, func(v): alone[0] = v == 1))
+		if game.engine.is_legal({"type": "pass"}):
+			var b := Kit.button(tr("Pass"))
+			b.pressed.connect(_move.bind("pass"))
+			e.add_child(b)
+		c.add_child(e)
+	_pop(_panel)
+
+
+func _pop(p: Control) -> void:
+	add_child(p)
+	p.reset_size()
+	p.position = (get_viewport_rect().size - p.size) * 0.5
+	p.pivot_offset = p.size * 0.5
+	p.scale = Vector2.ONE * 0.94
+	p.modulate.a = 0.0
+	var t := p.create_tween().set_parallel()
+	t.tween_property(p, "scale", Vector2.ONE, 0.24).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	t.tween_property(p, "modulate:a", 1.0, 0.14)
+
+
+func toast(text: String) -> void:
+	if text == "":
+		return
+	if _toast:
+		_toast.queue_free()
+	_toast = PanelContainer.new()
+	_toast.add_theme_stylebox_override("panel", Kit.box(Kit.IVORY, 40, Color.TRANSPARENT, 0, Vector2(44, 22), 26))
+	_toast.add_child(Kit.label(text, 36, Kit.INK, false, 600))
+	_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_toast)
+	_toast.reset_size()
+	var v := get_viewport_rect().size
+	_toast.position = Vector2((v.x - _toast.size.x) * 0.5, v.y * 0.40)
+	var b := _toast
+	b.modulate.a = 0.0
+	var t := b.create_tween()
+	t.tween_property(b, "modulate:a", 1.0, 0.15)
+	t.tween_interval(1.7)
+	t.tween_property(b, "modulate:a", 0.0, 0.3)
+	t.tween_callback(b.queue_free)
+	b.tree_exited.connect(func(): if _toast == b: _toast = null)
+
+
+func _hint() -> void:
+	if not game.human:
+		return
+	toast(tr("Thinking it through"))
+	var move := await game.hint()
+	if move.is_empty():
+		return
+	var text := ""
+	match move.type:
+		"bid":
+			text = tr("Try %s") % (tr("nil") if game.kind == "spades" and move.a == 0 else str(move.a * (5 if game.kind == "blackbird" else 1)))
+		"pass":
+			text = tr("I'd pass")
+		"order":
+			text = tr("Order it up") + (tr(", alone") if move.a else "")
+		"name_suit":
+			text = tr("Try %s") % Games.suit_name(game.kind, move.a & 15).to_lower()
+		"draw_stock":
+			text = tr("Draw from the stock")
+		"draw_discard":
+			text = tr("Take the discard")
+		"buy":
+			text = tr("Worth buying")
+		"decline":
+			text = tr("Let it go")
+		"bank":
+			text = tr("Bank it")
+		"roll":
+			text = tr("Roll")
+		"meld":
+			text = tr("Lay these down")
+		"lay_off":
+			text = tr("Add this to a meld")
+		"discard":
+			text = tr("Discard this") if move.cards.size() == 1 else tr("Put these back")
+		"give":
+			text = tr("Pass these")
+		"play":
+			text = tr("Play this one")
+		"keep":
+			text = tr("Keep these")
+	toast(text)
+
+
+func _open_menu() -> void:
+	game.paused = true
+	var sheet := Sheet.new(tr("Paused"), 720)
+	add_child(sheet)
+	var c := sheet.body
+	for item in [[tr("Resume"), true, func(): sheet.close()], [tr("How to play"), false, func():
+			sheet.close()
+			open_rules.emit()], [tr("Settings"), false, func():
+			sheet.close()
+			open_settings.emit()], [tr("Leave the table"), false, func():
+			sheet.close()
+			leave.emit()]]:
+		var b := Kit.button(item[0], item[1])
+		b.pressed.connect(item[2])
+		c.add_child(b)
+	sheet.closed.connect(func(): game.paused = false)
+
+
+func _summary() -> void:
+	var view := game.view
+	var over: bool = view.match_over
+	var teams: bool = Games.INFO[game.kind].teams
+	var won: bool = over and 0 in view.winners
+	await get_tree().create_timer(0.5).timeout
+	if not is_inside_tree():
+		return
+	if over:
+		Sound.play("win" if won else "lose")
+		_record(won)
+	var heading := tr("You win") if won else (tr("%s wins") % (tr("The other side") if teams else game.people[view.winners[0]].name) if over and not view.winners.is_empty() else (tr("Hand %d") % view.hand_no))
+	var sheet := Sheet.new(heading, 860, false)
+	if won:
+		sheet.crown()
+	add_child(sheet)
+	var c := sheet.body
+	var grid := GridContainer.new()
+	grid.columns = 3
+	grid.add_theme_constant_override("h_separation", 40)
+	grid.add_theme_constant_override("v_separation", 22)
+	for t in ["", tr("This hand"), tr("Total")] if not game.is_dice() else ["", "", tr("Total")]:
+		var l := Kit.label(t, 30, Kit.MUTED)
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		grid.add_child(l)
+	var rows := [0, 1] if teams else range(game.seats)
+	for s in rows:
+		var name: String = game.people[s].name
+		if teams:
+			name = tr("You and %s") % game.people[2].name if s == 0 else tr("%s and %s") % [game.people[1].name, game.people[3].name]
+		var who := Kit.label(name, 38, Kit.IVORY if s == 0 else Kit.MUTED.lightened(0.3), false, 650 if s == 0 else 500)
+		who.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		who.clip_text = true
+		grid.add_child(who)
+		var delta: int = view.hand_scores[s] if not game.is_dice() and s < view.hand_scores.size() else 0
+		var d := Kit.label("" if game.is_dice() else (("+" if delta > 0 else "") + _number(delta)), 38, Kit.WARN if delta < 0 else Kit.IVORY)
+		d.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		grid.add_child(d)
+		var total := Kit.label(_number(view.scores[s]), 46, Kit.BRASS, false, 700)
+		total.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		grid.add_child(total)
+	c.add_child(grid)
+	var note := _result_note(view)
+	if note != "":
+		c.add_child(Kit.paragraph(note, 34))
+	var r := Kit.row(20)
+	c.add_child(r)
+	var go := Kit.button(tr("Play again") if over else tr("Next hand"), true)
+	go.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var out := Kit.button(tr("Leave"))
+	r.add_child(out)
+	r.add_child(go)
+	out.pressed.connect(func(): leave.emit())
+	go.pressed.connect(func():
+		sheet.close()
+		if over:
+			rematch.emit()
+		else:
+			game.proceed())
+
+
+signal rematch
+
+
+func _result_note(view: Dictionary) -> String:
+	match game.kind:
+		"blackbird":
+			var side: int = view.contract_player % 2
+			var who: String = tr("You") if side == 0 else tr("They")
+			return (tr("%s made the bid of %d") if view.hand_scores[side] > 0 else tr("%s missed the bid of %d")) % [who, view.contract]
+		"spades":
+			return tr("Bags: %d for you, %d for them") % [view.bags[0], view.bags[1]] if int(game.options.get("bags", 1)) else ""
+	return ""
+
+
+func _record(won: bool) -> void:
+	if game.autoplay:
+		return
+	var s: Dictionary = Config.data.stats.get(game.kind, {"played": 0, "won": 0, "streak": 0, "best": 0})
+	s.played += 1
+	s.won += 1 if won else 0
+	s.streak = s.streak + 1 if won else 0
+	s.best = maxi(s.best, s.streak)
+	Config.data.stats[game.kind] = s
+	Config.save()

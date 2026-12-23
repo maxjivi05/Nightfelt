@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://ndc7wift3ga7"
+path="res://.godot/imported/trace_hardware.glsl-e252057167f62eecb61d53d3f2add482.res"
+
+[deps]
+
+source_file="res://shaders/trace_hardware.glsl"
+dest_files=["res://.godot/imported/trace_hardware.glsl-e252057167f62eecb61d53d3f2add482.res"]
+
+[params]
+

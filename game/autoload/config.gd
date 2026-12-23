@@ -1,0 +1,130 @@
+extends Node
+
+signal changed(section: String)
+
+const PATH := "user://settings.json"
+const SAVES := "user://save.json"
+const PROFILES := "user://profiles.json"
+
+const PRESETS := {
+	"battery": {"render_scale": 0.7, "msaa": 0, "textures": 0, "filtering": 2, "shadows": 1, "reflections": 0, "bloom": 0, "ray_tracing": 0, "fps": 60},
+	"balanced": {"render_scale": 0.85, "msaa": 1, "textures": 0, "filtering": 4, "shadows": 2, "reflections": 1, "bloom": 1, "ray_tracing": 0, "fps": 60},
+	"high": {"render_scale": 1.0, "msaa": 1, "textures": 1, "filtering": 8, "shadows": 3, "reflections": 1, "bloom": 1, "ray_tracing": 0, "fps": 60},
+	"ultra": {"render_scale": 1.0, "msaa": 2, "textures": 1, "filtering": 16, "shadows": 3, "reflections": 1, "bloom": 1, "ray_tracing": 0, "fps": 120},
+}
+
+const FELTS := {
+	"midnight": Color("16305f"),
+	"moss": Color("1d4a38"),
+	"claret": Color("5a1a26"),
+	"graphite": Color("34373f"),
+	"plum": Color("40264f"),
+}
+
+const DEFAULTS := {
+	"graphics": {"preset": "balanced", "render_scale": 0.85, "msaa": 1, "textures": 0, "filtering": 4, "shadows": 2, "reflections": 1, "bloom": 1, "ray_tracing": 0, "rt_quality": 1, "fps": 60, "show_fps": 0},
+	"table": {"felt": "midnight", "back": 0},
+	"play": {"level": 2, "speed": 1, "one_tap": 0, "hints": 1, "sound": 0.8, "haptics": 1},
+	"games": {},
+	"stats": {},
+}
+
+var data := {}
+var profiles := {}
+var persist := true
+
+
+func _ready() -> void:
+	data = DEFAULTS.duplicate(true)
+	var loaded = _read(PATH)
+	if loaded is Dictionary:
+		for section in data:
+			if loaded.get(section) is Dictionary:
+				data[section].merge(loaded[section], true)
+	else:
+		_first_run()
+	var known = _read(PROFILES)
+	if known is Dictionary:
+		profiles = known
+
+
+func _first_run() -> void:
+	if OS.has_feature("pc"):
+		apply_preset("ultra")
+		return
+	var memory: int = OS.get_memory_info().get("physical", 0)
+	apply_preset("high" if memory > 7_000_000_000 else "balanced")
+
+
+func get_value(section: String, key: String):
+	return data[section].get(key, DEFAULTS[section].get(key))
+
+
+func put(section: String, key: String, value) -> void:
+	data[section][key] = value
+	if section == "graphics" and PRESETS.battery.has(key):
+		data.graphics.preset = "custom"
+	save()
+	changed.emit(section)
+
+
+func apply_preset(name: String) -> void:
+	var g: Dictionary = data.graphics
+	var tracing: int = g.ray_tracing
+	g.merge(PRESETS[name], true)
+	g.ray_tracing = tracing
+	g.preset = name
+	save()
+	changed.emit("graphics")
+
+
+func save() -> void:
+	_write(PATH, data)
+
+
+func profile(game: String, who: String) -> Dictionary:
+	return profiles.get(game, {}).get(who, {})
+
+
+func store_profile(game: String, who: String, value: Dictionary) -> void:
+	if not profiles.has(game):
+		profiles[game] = {}
+	profiles[game][who] = value
+
+
+func save_profiles() -> void:
+	_write(PROFILES, profiles)
+
+
+func forget_profiles() -> void:
+	profiles = {}
+	save_profiles()
+
+
+func save_match(state) -> void:
+	if state == null:
+		if FileAccess.file_exists(SAVES):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(SAVES))
+	else:
+		_write(SAVES, state)
+
+
+func load_match():
+	return _read(SAVES)
+
+
+func _read(path: String):
+	if not FileAccess.file_exists(path):
+		return null
+	return JSON.parse_string(FileAccess.get_file_as_string(path))
+
+
+func _write(path: String, value) -> void:
+	if not persist:
+		return
+	var f := FileAccess.open(path + ".tmp", FileAccess.WRITE)
+	if f == null:
+		return
+	f.store_string(JSON.stringify(value))
+	f.close()
+	DirAccess.rename_absolute(ProjectSettings.globalize_path(path + ".tmp"), ProjectSettings.globalize_path(path))
