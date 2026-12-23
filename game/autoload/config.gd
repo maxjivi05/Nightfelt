@@ -28,6 +28,7 @@ const DEFAULTS := {
 	"games": {},
 	"hands": {},
 	"stats": {},
+	"window": {"full": 0, "wide": 0, "width": 0, "height": 0, "x": 0, "y": 0, "placed": 0},
 }
 
 var data := {}
@@ -51,6 +52,7 @@ func _ready() -> void:
 
 func _first_run() -> void:
 	if OS.has_feature("pc"):
+		data.graphics.fps = 0
 		apply_preset("ultra")
 		return
 	var memory: int = OS.get_memory_info().get("physical", 0)
@@ -86,7 +88,10 @@ func put_hand(kind: String, key: String, value) -> void:
 func apply_preset(name: String) -> void:
 	var g: Dictionary = data.graphics
 	var tracing: int = g.ray_tracing
+	var free: bool = int(g.fps) == 0
 	g.merge(PRESETS[name], true)
+	if free and OS.has_feature("pc"):
+		g.fps = 0
 	g.ray_tracing = tracing
 	g.preset = name
 	save()

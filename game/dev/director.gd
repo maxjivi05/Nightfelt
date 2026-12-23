@@ -191,7 +191,7 @@ func _until_human(limit: float) -> bool:
 func _resume() -> void:
 	Config.data.play.speed = 2
 	Config.data.play.level = 0
-	for kind in Games.ORDER:
+	for kind in (str(args.resume).split(",") if args.resume != "1" else Games.ORDER):
 		main.start(kind, Games.INFO[kind].players[-1], Games.defaults(kind))
 		for turns in [0, 2, 5, 40]:
 			for i in turns:

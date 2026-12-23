@@ -53,6 +53,10 @@ func _reorder(key: String, value) -> void:
 
 func _graphics() -> void:
 	var g: Dictionary = Config.data.graphics
+	if Desk.windowed():
+		var w := Kit.option(tr("Display"))
+		w.add_child(Kit.segments([[tr("Window"), 0], [tr("Full screen"), 1]], int(Desk.full()), func(v): Desk.set_full(v == 1)))
+		_section.add_child(w)
 	var c := Kit.option(tr("Quality"))
 	c.add_child(Kit.segments([[tr("Battery"), "battery"], [tr("Balanced"), "balanced"], [tr("High"), "high"], [tr("Ultra"), "ultra"]], g.preset, func(v):
 		Config.apply_preset(v)
@@ -76,7 +80,7 @@ func _graphics() -> void:
 	_choice(tr("Edge smoothing"), "graphics", "msaa", [[tr("Off"), 0], ["2x", 1], ["4x", 2], ["8x", 3]], true)
 	_choice(tr("Resolution"), "graphics", "render_scale", [["60%", 0.6], ["70%", 0.7], ["85%", 0.85], ["100%", 1.0]], true)
 	_choice(tr("Glow"), "graphics", "bloom", [[tr("Off"), 0], [tr("On"), 1]], true)
-	_choice(tr("Frame rate"), "graphics", "fps", [["30", 30], ["60", 60], ["120", 120]], true)
+	_choice(tr("Frame rate"), "graphics", "fps", [["30", 30], ["60", 60], ["120", 120]] + ([[tr("Display"), 0]] if Desk.windowed() else []), true)
 	_choice(tr("Show frame rate"), "graphics", "show_fps", [[tr("Off"), 0], [tr("On"), 1]])
 
 
@@ -172,7 +176,8 @@ func _play() -> void:
 	_choice(tr("Turn timer"), "play", "clock", Games.clocks())
 	_choice(tr("Hints"), "play", "hints", [[tr("On"), 1], [tr("Off"), 0]])
 	_choice(tr("Sound"), "play", "sound", [[tr("Off"), 0.0], [tr("Low"), 0.4], [tr("Full"), 0.8]])
-	_choice(tr("Vibration"), "play", "haptics", [[tr("On"), 1], [tr("Off"), 0]])
+	if OS.has_feature("mobile"):
+		_choice(tr("Vibration"), "play", "haptics", [[tr("On"), 1], [tr("Off"), 0]])
 	_section.add_child(_rule())
 	_section.add_child(Kit.paragraph(tr("Opponents remember how you bid and play. That memory stays on this device."), 32))
 	var forget := Kit.button(tr("Make them forget me"))

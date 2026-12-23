@@ -85,6 +85,9 @@ static func button(text: String, primary := false, size := 40) -> Button:
 	b.text = text
 	b.custom_minimum_size = Vector2(150, 118)
 	b.focus_mode = Control.FOCUS_ALL
+	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	if primary:
+		b.set_meta("primary", true)
 	b.add_theme_font_override("font", font(false, 650))
 	b.add_theme_font_size_override("font_size", size)
 	var fill := BRASS if primary else Color(RAISED, 0.94)
