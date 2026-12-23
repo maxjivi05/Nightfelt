@@ -17,7 +17,11 @@ uniform float reflect_scale = 1.0;
 uniform vec4 inlay = vec4(0.0);
 uniform vec3 inlay_color : source_color = vec3(0.75, 0.56, 0.24);
 
+uniform vec4 above = vec4(0.0);
+uniform vec3 lamp_way = vec3(0.0, 1.0, 0.0);
+
 varying vec3 world_n;
+varying float floor_shade;
 
 void vertex() {
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -48,6 +52,8 @@ void fragment() {
 		rough = mix(rough, 0.45, line);
 		m = mix(m, 0.55, line);
 	}
+	vec3 bend = fwidth(NORMAL);
+	rough = sqrt(min(rough * rough + min(dot(bend, bend) * 0.5, 0.2), 1.0));
 	ALBEDO = color;
 	METALLIC = m;
 	ROUGHNESS = rough;
@@ -55,6 +61,12 @@ void fragment() {
 	vec4 mirror;
 	vec2 info = traced(SCREEN_UV, 0.0, length(VERTEX), mirror);
 	rt_shade = info.r;
+	floor_shade = 1.0;
+	if (above.w > 0.0) {
+		vec2 cast = world_pos.xz - lamp_way.xz * world_pos.y / lamp_way.y;
+		floor_shade = mix(0.12, 1.0, smoothstep(-0.9, 0.7, round_box(cast, above.xy, above.z)));
+		info.g = mix(0.45, 1.0, smoothstep(-1.4, 1.2, round_box(world_pos.xz, above.xy, above.z)));
+	}
 	EMISSION = color * (1.0 - m) * ambient * mix(0.35, 1.0, pool_light(world_pos)) * info.g;
 	vec3 n = NORMAL;
 	float nv = clamp(dot(n, VIEW), 0.0, 1.0);
@@ -68,7 +80,7 @@ void fragment() {
 }
 
 void light() {
-	float vis = ATTENUATION;
+	float vis = above.w > 0.0 ? floor_shade : ATTENUATION;
 	if (LIGHT_IS_DIRECTIONAL) {
 		vis *= pool_light(world_pos);
 		vis *= rt_shade;

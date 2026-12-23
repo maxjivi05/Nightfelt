@@ -86,7 +86,7 @@ func _draw() -> void:
 		draw_arc(c, 42, _spin, _spin + TAU * 0.7, 48, Color(Kit.BRASS, _glow), 5.0, true)
 	if talking:
 		draw_arc(c, 46, 0, TAU, 64, Kit.GOOD, 6.0, true)
-	var display := Kit.font(true, 600)
+	var display := Kit.font(true, 700, 6)
 	if left >= 0:
 		var number := Kit.font(false, 700)
 		var nw := number.get_string_size(str(left), HORIZONTAL_ALIGNMENT_LEFT, -1, 38).x

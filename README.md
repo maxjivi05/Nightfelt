@@ -4,6 +4,16 @@ Seven classic table games on one 3D table, for Android, iOS, Linux and Windows, 
 
 Blackbird, Spades, Hearts, Euchre, Rummy, Shanghai and Ten Thousand, against opponents that plan with Monte Carlo search, remember every card played and learn how each player bids and plays.
 
+![Home](docs/images/home.jpg)
+
+| Spades | Rummy |
+|---|---|
+| ![Spades](docs/images/spades.jpg) | ![Rummy](docs/images/rummy.jpg) |
+
+| Hearts | Blackbird |
+|---|---|
+| ![Hearts](docs/images/hearts.jpg) | ![Blackbird](docs/images/blackbird.jpg) |
+
 ## Layout
 
 | Path | Contents |
