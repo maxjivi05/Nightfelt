@@ -131,3 +131,6 @@ func _play() -> void:
 		forget.text = tr("Forgotten")
 		forget.disabled = true)
 	_section.add_child(forget)
+	var credits := Kit.button(tr("Credits"))
+	credits.pressed.connect(func(): get_parent().add_child(CreditsSheet.new()))
+	_section.add_child(credits)

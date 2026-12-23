@@ -205,7 +205,7 @@ func _setup() -> void:
 		Config.save()
 		sheet.close()
 		_go(func(): chosen.emit(kind, players[0], options)))
-	sheet.body.add_child(go)
+	sheet.footer.add_child(go)
 
 
 func _rules() -> void:

@@ -1,0 +1,46 @@
+name: iOS
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  ipa:
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      GODOT_VERSION: 4.8-stable
+      GODOT_CPP: 7d69bf214ce5f4bd2a75ce9047f606bdd536e679
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            .tools/godot-cpp
+            ~/godot-download
+          key: ios-${{ env.GODOT_VERSION }}-${{ env.GODOT_CPP }}
+      - name: Tools
+        run: |
+          pipx install scons
+          if [ ! -d .tools/godot-cpp/.git ]; then
+            git clone https://github.com/godotengine/godot-cpp .tools/godot-cpp
+            git -C .tools/godot-cpp checkout "$GODOT_CPP"
+          fi
+          mkdir -p ~/godot-download
+          base=https://github.com/godotengine/godot-builds/releases/download/$GODOT_VERSION
+          for f in Godot_v${GODOT_VERSION}_macos.arm64.zip Godot_v${GODOT_VERSION}_export_templates.tpz; do
+            [ -f ~/godot-download/$f ] || curl -fL --retry 4 -o ~/godot-download/$f $base/$f
+          done
+          unzip -q ~/godot-download/Godot_v${GODOT_VERSION}_macos.arm64.zip -d .tools/app
+          templates="$HOME/Library/Application Support/Godot/export_templates/4.8.stable"
+          mkdir -p "$templates"
+          unzip -qj ~/godot-download/Godot_v${GODOT_VERSION}_export_templates.tpz templates/ios.zip templates/version.txt -d "$templates"
+          echo "GODOT=$PWD/.tools/app/Godot.app/Contents/MacOS/Godot" >> "$GITHUB_ENV"
+      - name: Build
+        run: tools/build_ios.sh release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nightfelt-ios
+          path: build/*.ipa
+          if-no-files-found: error

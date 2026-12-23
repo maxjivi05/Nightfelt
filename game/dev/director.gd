@@ -35,7 +35,7 @@ func run() -> void:
 		get_tree().quit()
 		return
 	var screen: String = args.get("screen", "home")
-	if screen in ["home", "setup", "settings", "rules", "stats"]:
+	if screen in ["home", "setup", "settings", "rules", "stats", "credits"]:
 		main.show_home()
 		main.home._goal = float(args.get("at", 0))
 		main.home._at = main.home._goal
@@ -50,6 +50,11 @@ func run() -> void:
 				main.home._rules()
 			"stats":
 				main.home._stats()
+			"credits":
+				var c := CreditsSheet.new()
+				main.root.add_child(c)
+				if args.has("full"):
+					c._licences()
 		await _wait(1.0)
 		await _shot()
 		get_tree().quit()

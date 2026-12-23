@@ -636,7 +636,7 @@ func _summary() -> void:
 	if note != "":
 		c.add_child(Kit.paragraph(note, 34))
 	var r := Kit.row(20)
-	c.add_child(r)
+	sheet.footer.add_child(r)
 	var go := Kit.button(tr("Play again") if over else tr("Next hand"), true)
 	go.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var out := Kit.button(tr("Leave"))

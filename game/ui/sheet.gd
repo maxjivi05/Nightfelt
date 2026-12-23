@@ -4,6 +4,7 @@ extends Control
 signal closed
 
 var body: VBoxContainer
+var footer: VBoxContainer
 var _panel: PanelContainer
 var _scroll: ScrollContainer
 var _width := 760.0
@@ -47,6 +48,9 @@ func _init(title: String, width := 760.0, dismiss := true) -> void:
 	body = Kit.column(24)
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_scroll.add_child(body)
+	footer = Kit.column(20)
+	footer.visible = false
+	outer.add_child(footer)
 
 
 func _ready() -> void:
@@ -75,6 +79,9 @@ func _fit() -> void:
 	var inner := w - 96
 	_scroll.custom_minimum_size = Vector2(inner, 0)
 	var room := v.y - m.y - m.w - 80 - 88 - 34 - _head.get_combined_minimum_size().y
+	footer.visible = footer.get_child_count() > 0
+	if footer.visible:
+		room -= footer.get_combined_minimum_size().y + 34
 	_scroll.custom_minimum_size = Vector2(inner, minf(body.get_combined_minimum_size().y, room))
 	_panel.reset_size()
 	_panel.position = ((v - _panel.size) * 0.5).max(Vector2(32, 32))
