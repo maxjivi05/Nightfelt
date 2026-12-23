@@ -62,7 +62,7 @@ func get_value(section: String, key: String):
 
 func put(section: String, key: String, value) -> void:
 	data[section][key] = value
-	if section == "graphics" and PRESETS.battery.has(key):
+	if section == "graphics" and key != "ray_tracing" and PRESETS.battery.has(key):
 		data.graphics.preset = "custom"
 	save()
 	changed.emit(section)

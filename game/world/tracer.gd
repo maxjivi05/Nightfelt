@@ -2,6 +2,8 @@ class_name Tracer
 extends Node
 
 const MAX_BOXES := 256
+const SETTLE_FRAMES := 90
+const PIXEL_CAP: Array[float] = [450000.0, 900000.0, 2000000.0]
 
 enum { OFF, COMPUTE, HARDWARE }
 
@@ -18,7 +20,10 @@ var _ready_for := -1
 var _rids := {}
 var _pair := 0
 var _previous := Projection.IDENTITY
-var _cards_seen := 0
+var _cost := 0.0
+var _still := 0
+var _seen := 0
+var _layout := 0
 
 
 static func hardware() -> bool:
@@ -111,7 +116,7 @@ func _build() -> void:
 	for k in ["raw_light", "raw_mirror", "light", "mirror", "old_light", "old_mirror"]:
 		_rids[k] = _texture(half16)
 	for k in ["pos_0", "pos_1"]:
-		_rids[k] = _texture(RenderingDevice.DATA_FORMAT_R32G32B32A32_SFLOAT)
+		_rids[k] = _texture(half16)
 	var s := RDSamplerState.new()
 	s.mag_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
 	s.min_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
@@ -137,6 +142,7 @@ func _build() -> void:
 		], _rids.resolve_shader, 0)
 	_ready_for = mode
 	_frame = 0
+	_still = 0
 
 
 func _sampled(binding: int, key: String) -> RDUniform:
@@ -174,6 +180,7 @@ func _draw() -> void:
 	var view := get_viewport().get_visible_rect().size
 	var window := Vector2(get_viewport().size)
 	var scale: float = get_viewport().scaling_3d_scale * [0.5, 0.7, 1.0][clampi(quality, 0, 2)]
+	scale = minf(scale, sqrt(PIXEL_CAP[clampi(quality, 0, 2)] / maxf(window.x * window.y, 1.0)))
 	var want := Vector2i((window * scale).max(Vector2(64, 64)))
 	if want != _size or _ready_for != mode:
 		_size = want
@@ -206,19 +213,30 @@ func _draw() -> void:
 			i.transform = x * Transform3D(Basis.from_scale(size), Vector3.ZERO)
 			instances.append(i)
 		count += 1
+	var felt: Color = world.felt.get_shader_parameter("tint").srgb_to_linear()
+	var pool: Vector4 = world.felt.get_shader_parameter("pool")
+	var mirrors := int(Config.get_value("graphics", "reflections"))
+	var layout := hash(boxes)
+	if layout != _layout:
+		_layout = layout
+		world.stir()
+	var seen := hash([layout, camera.global_transform, camera.fov, felt, pool, world.half, world.corner, mirrors, world.current_faces().get_rid()])
+	_still = _still + 1 if seen == _seen and _frame > 3 else 0
+	_seen = seen
+	if _still > SETTLE_FRAMES:
+		_cost = 0.0
+		return
 	if count > 0:
 		_device.buffer_update(_rids.boxes, 0, boxes.size(), boxes)
 	var tan_half := tan(deg_to_rad(camera.fov) * 0.5)
 	var p := PackedFloat32Array()
 	_floats(p, Projection(camera.global_transform))
 	_floats(p, _previous)
-	var felt: Color = world.felt.get_shader_parameter("tint").srgb_to_linear()
-	var pool: Vector4 = world.felt.get_shader_parameter("pool")
 	var d := world.lamp.global_transform.basis.z.normalized()
 	p.append_array([tan_half * view.x / view.y, tan_half, 0, 0, d.x, d.y, d.z, 0.075,
-		world.half.x, world.half.y, world.corner, 0, felt.r, felt.g, felt.b, 0, pool.x, pool.y, pool.z, pool.w])
+		world.half.x, world.half.y, world.corner, 1.0 if _still > 6 else 0.0, felt.r, felt.g, felt.b, maxf(0.12 / (1.0 + 0.12 * _still), 0.015), pool.x, pool.y, pool.z, pool.w])
 	var bytes := p.to_byte_array()
-	bytes.append_array(PackedInt32Array([count, _frame, [1, 2, 4][clampi(quality, 0, 2)], int(Config.get_value("graphics", "reflections"))]).to_byte_array())
+	bytes.append_array(PackedInt32Array([count, _frame, [1, 2, 4][clampi(quality, 0, 2)], mirrors]).to_byte_array())
 	bytes.resize(224)
 	_device.buffer_update(_rids.params, 0, bytes.size(), bytes)
 	var faces := world.current_faces()
@@ -236,6 +254,7 @@ func _draw() -> void:
 		_device.tlas_build(_rids.tlas, instances)
 		uniforms.append(_uniform(RenderingDevice.UNIFORM_TYPE_ACCELERATION_STRUCTURE, 7, [_rids.tlas]))
 	var trace_set := UniformSetCacheRD.get_cache(_rids.trace_shader, 0, uniforms)
+	_device.capture_timestamp("rays_begin")
 	var groups := Vector2i((_size.x + 7) / 8, (_size.y + 7) / 8)
 	var list := _device.compute_list_begin()
 	_device.compute_list_bind_compute_pipeline(list, _rids.trace_pipe)
@@ -249,6 +268,7 @@ func _draw() -> void:
 	var whole := Vector3(_size.x, _size.y, 1)
 	_device.texture_copy(_rids.light, _rids.old_light, Vector3.ZERO, Vector3.ZERO, whole, 0, 0, 0, 0)
 	_device.texture_copy(_rids.mirror, _rids.old_mirror, Vector3.ZERO, Vector3.ZERO, whole, 0, 0, 0, 0)
+	_device.capture_timestamp("rays_end")
 	if _frame == 0:
 		light_texture = Texture2DRD.new()
 		mirror_texture = Texture2DRD.new()
@@ -264,10 +284,23 @@ func _draw() -> void:
 	_frame += 1
 
 
+func cost() -> float:
+	if mode == OFF or _device == null:
+		return 0.0
+	var begin := 0
+	for i in _device.get_captured_timestamps_count():
+		match _device.get_captured_timestamp_name(i):
+			"rays_begin":
+				begin = _device.get_captured_timestamp_gpu_time(i)
+			"rays_end":
+				if begin > 0:
+					_cost = lerpf(_cost, (_device.get_captured_timestamp_gpu_time(i) - begin) / 1e6, 0.05)
+	return _cost
+
+
 func dump(path: String) -> void:
 	for k in ["raw_light", "raw_mirror", "light", "pos_0"]:
-		var format := Image.FORMAT_RGBAF if k.begins_with("pos") else Image.FORMAT_RGBAH
-		var im := Image.create_from_data(_size.x, _size.y, false, format, _device.texture_get_data(_rids[k], 0))
+		var im := Image.create_from_data(_size.x, _size.y, false, Image.FORMAT_RGBAH, _device.texture_get_data(_rids[k], 0))
 		im.convert(Image.FORMAT_RGBA8)
 		im.convert(Image.FORMAT_RGB8)
 		im.save_png("%s_%s.png" % [path, k])

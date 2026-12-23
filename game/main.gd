@@ -8,6 +8,7 @@ var game: Match
 var hud: Hud
 var fps: Label
 var _last := {}
+var _gpu := 0.0
 
 
 func _ready() -> void:
@@ -28,7 +29,16 @@ func _ready() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(root)
 	fps = Kit.label("", 28, Kit.MUTED)
-	fps.position = Vector2(30, 8)
+	fps.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	fps.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	fps.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	var pill := StyleBoxFlat.new()
+	pill.bg_color = Color(0.03, 0.04, 0.08, 0.8)
+	pill.set_corner_radius_all(18)
+	pill.set_content_margin_all(8)
+	pill.content_margin_left = 20
+	pill.content_margin_right = 20
+	fps.add_theme_stylebox_override("normal", pill)
 	layer.add_child(fps)
 	get_viewport().size_changed.connect(_resize)
 	_resize()
@@ -55,9 +65,17 @@ func _resize() -> void:
 
 
 func _process(_delta: float) -> void:
-	fps.visible = int(Config.get_value("graphics", "show_fps")) > 0
-	if fps.visible:
-		fps.text = "%d fps" % Engine.get_frames_per_second()
+	var show := int(Config.get_value("graphics", "show_fps")) > 0
+	var vp := get_viewport().get_viewport_rid()
+	if show != fps.visible or fps.text == "":
+		fps.visible = show
+		RenderingServer.viewport_set_measure_render_time(vp, show)
+	if show:
+		_gpu = lerpf(_gpu, RenderingServer.viewport_get_measured_render_time_gpu(vp), 0.05)
+		var rays := world.tracer.cost() if world.tracer else 0.0
+		fps.text = "%d fps  GPU %.1f ms" % [Engine.get_frames_per_second(), _gpu]
+		if rays > 0.0:
+			fps.text += "  Rays %.1f ms" % rays
 
 
 func show_home() -> void:

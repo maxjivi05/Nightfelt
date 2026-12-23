@@ -27,6 +27,8 @@ var tracer: Tracer
 
 var _table: Node3D
 var _view := Vector2(1080, 1920)
+var _awake := 3.0
+var _pace := 1.0
 var _drift := 0.0
 var _camera_home := Transform3D.IDENTITY
 var _textures := -1
@@ -202,8 +204,20 @@ func frame(view: Vector2, table_only := false) -> void:
 	framed.emit()
 
 
+func _input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch or event is InputEventMouseButton or event is InputEventScreenDrag:
+		stir()
+
+
+func stir() -> void:
+	_awake = 3.0
+
+
 func _process(delta: float) -> void:
-	_drift += delta
+	_awake = maxf(_awake - delta, 0.0)
+	var resting := tracer != null and tracer.mode != Tracer.OFF and _awake <= 0.0
+	_pace = move_toward(_pace, 0.0 if resting else 1.0, delta * 0.6)
+	_drift += delta * _pace
 	var sway := Vector3(sin(_drift * 0.21) * 0.035, sin(_drift * 0.17) * 0.02, 0.0)
 	camera.transform = _camera_home.translated_local(sway)
 
@@ -257,6 +271,8 @@ func _loft(profile: Array, material: Material) -> MeshInstance3D:
 	var along := PackedFloat32Array([0.0])
 	for i in n:
 		along.append(along[i] + rings[0][i].distance_to(rings[0][(i + 1) % n]))
+	var repeat: float = material.get_shader_parameter("uv_scale") if material.get_shader_parameter("uv_scale") else 0.4
+	var fit := maxf(roundf(along[n] * repeat), 1.0) / (along[n] * repeat)
 	var across := 0.0
 	for k in profile.size():
 		if k > 0:
@@ -269,7 +285,7 @@ func _loft(profile: Array, material: Material) -> MeshInstance3D:
 			var angle := (floorf(j / 15.0) + (j % 15) / 14.0) * PI * 0.5
 			var out := Vector2(cos(angle), sin(angle))
 			st.set_normal(Vector3(-slope.y * out.x, slope.x, -slope.y * out.y).normalized())
-			st.set_uv(Vector2(along[i], across))
+			st.set_uv(Vector2(along[i] * fit, across))
 			st.set_tangent(Plane(Vector3(-out.y, 0, out.x), 1.0))
 			st.add_vertex(Vector3(rings[k][j].x, profile[k].y, rings[k][j].y))
 	for k in profile.size() - 1:

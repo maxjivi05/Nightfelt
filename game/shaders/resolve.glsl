@@ -37,6 +37,8 @@ void main() {
 	float total = 0.0;
 	for (int y = -2; y <= 2; ++y) {
 		for (int x = -2; x <= 2; ++x) {
+			if (((x + y) & 1) != 0)
+				continue;
 			ivec2 q = clamp(px + ivec2(x, y), ivec2(0), size - 1);
 			vec4 pos = texelFetch(now_pos, q, 0);
 			if (pos.w != here.w || distance(pos.xyz, here.xyz) > 0.22)
@@ -62,10 +64,12 @@ void main() {
 		if (there.w == here.w && distance(there.xyz, here.xyz) < 0.05) {
 			vec4 past = textureLod(old_light, uv, 0.0);
 			vec4 ghost = textureLod(old_mirror, uv, 0.0);
-			past.xy = clamp(past.xy, mix(light.xy, low, 0.55), mix(light.xy, high, 0.55));
-			ghost = clamp(ghost, mirror_low, mirror_high);
-			light = mix(past, light, 0.12);
-			mirror = mix(ghost, mirror, 0.14);
+			if (P.table.w < 0.5) {
+				past.xy = clamp(past.xy, mix(light.xy, low, 0.55), mix(light.xy, high, 0.55));
+				ghost = clamp(ghost, mirror_low, mirror_high);
+			}
+			light = mix(past, light, P.felt.w);
+			mirror = mix(ghost, mirror, P.felt.w * 1.15);
 		}
 	}
 	imageStore(out_light, px, light);
