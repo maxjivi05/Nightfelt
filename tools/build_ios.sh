@@ -29,7 +29,7 @@ import() {
 project() {
 	local kind=$1 mode=$2
 	if [ -d "$root/build/ios/$kind" ]; then
-		rm -r "$root/build/ios/$kind"
+		mv "$root/build/ios/$kind" "$(mktemp -d)/"
 	fi
 	mkdir -p "build/ios/$kind"
 	cp game/export_presets.cfg build/ios/presets.cfg
@@ -50,7 +50,7 @@ library() {
 	"$scons" platform=ios arch=arm64 target="template_$target" ios_simulator="$simulator" ios_min_version=15.0 api_version=4.7 -j"$jobs" -s
 	libtool -static -no_warning_for_no_symbols -o "$out/libnightfelt.a" "game/bin/libnightfelt.ios.template_$target.arm64$suffix.a" ".tools/godot-cpp/bin/libgodot-cpp.ios.template_$target.arm64$suffix.a"
 	if [ -d "$root/$frame" ]; then
-		rm -r "$root/$frame"
+		mv "$root/$frame" "$(mktemp -d)/"
 	fi
 	xcodebuild -create-xcframework -library "$out/libnightfelt.a" -output "$frame"
 }
