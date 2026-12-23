@@ -153,6 +153,11 @@ public:
 	void learn(Profiles &profiles) const override;
 	void forget(int observer, double chance, Rng &rng) override;
 	void view(View &v) const override;
+	void reseed(uint64_t seed) override { s.rng = Rng(seed); }
+	void conceal(int observer, Rng &rng) override;
+	void conceal(int observer, Event &e) const override;
+	void snapshot(std::vector<uint8_t> &out) const override;
+	bool restore(const uint8_t *data, size_t size) override;
 
 	const State &state() const { return s; }
 	State &state() { return s; }

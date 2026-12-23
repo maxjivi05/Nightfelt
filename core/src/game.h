@@ -234,6 +234,12 @@ public:
 
 	virtual void view(View &v) const = 0;
 
+	virtual void reseed(uint64_t seed) = 0;
+	virtual void conceal(int observer, Rng &rng) = 0;
+	virtual void conceal(int observer, Event &e) const = 0;
+	virtual void snapshot(std::vector<uint8_t> &out) const = 0;
+	virtual bool restore(const uint8_t *data, size_t size) = 0;
+
 protected:
 	void emit(Ev t, int player = -1, int a = 0, int b = 0, std::vector<int> cards = {}, std::string text = {}) {
 		if (log)
