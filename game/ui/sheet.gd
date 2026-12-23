@@ -15,11 +15,11 @@ var _dismiss := true
 func _init(title: String, width := 760.0, dismiss := true) -> void:
 	_width = width
 	_dismiss = dismiss
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	var shade := ColorRect.new()
 	shade.color = Color(0.01, 0.012, 0.03, 0.62)
-	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(shade)
 	_panel = Kit.panel(Color(Kit.PANEL, 0.985))
@@ -50,6 +50,7 @@ func _init(title: String, width := 760.0, dismiss := true) -> void:
 
 
 func _ready() -> void:
+	add_to_group("sheets")
 	body.minimum_size_changed.connect(_fit)
 	resized.connect(_fit)
 	_fit.call_deferred()
@@ -84,7 +85,15 @@ func _gui_input(event: InputEvent) -> void:
 		close()
 
 
+func back() -> void:
+	if _dismiss:
+		close()
+
+
 func close() -> void:
+	if not is_in_group("sheets"):
+		return
+	remove_from_group("sheets")
 	closed.emit()
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var t := create_tween()

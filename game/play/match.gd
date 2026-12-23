@@ -175,6 +175,7 @@ func _run() -> void:
 			human = true
 			selected.clear()
 			_refresh_legal()
+			store()
 			human_turn.emit()
 			return
 		var began := Time.get_ticks_msec()
@@ -323,7 +324,7 @@ func hand_metrics(count: int) -> Dictionary:
 	var tall := world.portrait
 	var rows := 2 if tall and count > 11 else 1
 	var width := (236.0 if rows == 1 else 206.0) if tall else 196.0
-	var room := v.x - (70.0 if tall else 640.0)
+	var room := v.x - (70.0 if tall else 790.0)
 	var per_row := ceili(count / float(rows))
 	if per_row < 5:
 		width *= 1.12
@@ -1158,14 +1159,16 @@ func _dice_event(e: Dictionary) -> void:
 			for tries in 400:
 				if spots.size() >= e.cards.size():
 					break
-				var s := Vector3(_rng.randf_range(-1.8, 1.8), 0, _rng.randf_range(-1.7, 0.6)) if world.portrait else Vector3(_rng.randf_range(-2.4, 2.4), 0, _rng.randf_range(-1.35, 0.2))
+				var s := Vector3(_rng.randf_range(-1.8, 1.8), 0, _rng.randf_range(-1.15, 0.7)) if world.portrait else Vector3(_rng.randf_range(-2.4, 2.4), 0, _rng.randf_range(-1.35, 0.2))
 				var clear := true
 				for o in spots:
 					clear = clear and o.distance_to(s) > 0.84
 				if clear:
 					spots.append(s)
-			while spots.size() < e.cards.size():
-				spots.append(Vector3(-1.9 + spots.size() * 0.76, 0, -0.4))
+			if spots.size() < e.cards.size():
+				spots.clear()
+				for i in e.cards.size():
+					spots.append(Vector3((i % 3 - 1) * 1.15 + _rng.randf_range(-0.12, 0.12), 0, (i / 3) * 1.1 - 0.75 + _rng.randf_range(-0.1, 0.1)))
 			for i in 6:
 				if not (int(e.b) & (1 << i)):
 					continue

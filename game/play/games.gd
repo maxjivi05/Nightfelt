@@ -50,7 +50,7 @@ const INFO := {
 	"rummy": {
 		"title": "Rummy", "line": "Sets, runs and a well-timed exit", "players": [2, 3, 4], "teams": false,
 		"options": [
-			{"key": "target", "label": "Play to", "values": [["100", 100], ["200", 200], ["500", 500]], "default": 100},
+			{"key": "target", "label": "Play to", "values": [["100", 100], ["200", 200], ["500", 500]], "default": 200},
 			{"key": "rummy_bonus", "label": "Double for going rummy", "values": [["On", 1], ["Off", 0]]}],
 		"rules": [
 			["Your turn", "Draw from the stock or take the top discard. Lay down any melds you like, add cards to melds on the table, then discard one card."],

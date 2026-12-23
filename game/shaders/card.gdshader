@@ -73,8 +73,8 @@ void fragment() {
 	EMISSION += mix(room_light(bounce, ROUGHNESS) * ao, mirror.rgb, mirror.a) * spec * mix(mix(0.45, 0.12, boost), 1.0, METALLIC);
 	vec2 q = abs(local) - card_size * 0.5 + 0.05;
 	float edge = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 0.05;
-	float ring = smoothstep(-0.05, -0.004, edge);
-	EMISSION += glow.rgb * glow.a * (ring * 1.6 + 0.05);
+	float ring = smoothstep(-0.028, -0.002, edge);
+	EMISSION += glow.rgb * glow.a * ring * 1.5;
 }
 
 void light() {

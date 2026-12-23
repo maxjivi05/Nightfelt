@@ -30,6 +30,10 @@ func run() -> void:
 		await _soak()
 		get_tree().quit()
 		return
+	if args.has("resume"):
+		await _resume()
+		get_tree().quit()
+		return
 	var screen: String = args.get("screen", "home")
 	if screen in ["home", "setup", "settings", "rules", "stats"]:
 		main.show_home()
@@ -98,3 +102,47 @@ func _soak() -> void:
 		await _wait(0.6)
 		main._drop_table()
 		await _wait(0.1)
+
+
+func _until_human(limit: float) -> bool:
+	var left := limit
+	while left > 0.0:
+		if main.game.human:
+			return true
+		if main.game.engine.hand_over():
+			return false
+		await get_tree().process_frame
+		left -= get_process_delta_time()
+	return false
+
+
+func _resume() -> void:
+	Config.data.play.speed = 2
+	Config.data.play.level = 0
+	for kind in Games.ORDER:
+		main.start(kind, Games.INFO[kind].players[-1], Games.defaults(kind))
+		for turns in [0, 2, 5, 40]:
+			for i in turns:
+				if not await _until_human(30.0):
+					break
+				_human()
+				await get_tree().process_frame
+			await _until_human(30.0)
+			await _wait(1.2)
+			var g: Match = main.game
+			var before := g.engine.view()
+			var saved = JSON.parse_string(JSON.stringify({"engine": g.engine.save_state(), "people": g.people}))
+			main._drop_table()
+			await _wait(0.3)
+			main.start(saved.engine.kind, int(saved.engine.players), saved.engine.options, saved)
+			await _wait(1.5)
+			var after: Dictionary = main.game.engine.view()
+			var same: bool = JSON.stringify(before) == JSON.stringify(after)
+			var ready: bool = main.hud._actions != null or main.hud._panel != null or main.game.view.phase == "play"
+			var sheets := get_tree().get_nodes_in_group("sheets").size()
+			var over: bool = main.game.engine.hand_over()
+			print("RESUME %s after=%d phase=%s same=%s usable=%s over=%s sheets=%d" % [kind, turns, after.phase, same, sheets == 1 if over else ready, over, sheets])
+			if over:
+				break
+		main._drop_table()
+		await _wait(0.4)

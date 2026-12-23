@@ -28,7 +28,7 @@ func _init(w: World) -> void:
 
 
 func _ready() -> void:
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_PASS
 	for i in Games.ORDER.size():
 		var c := Card3D.new()
@@ -103,6 +103,11 @@ func _process(delta: float) -> void:
 	var tall := v.y > v.x
 	var width := v.x * 0.60 if tall else v.y * 0.40
 	var center := Vector2(v.x * 0.5, v.y * (0.45 if tall else 0.445))
+	if tall:
+		var top := _corner.position.y + _corner.size.y
+		var room := _panel.position.y - top
+		width = minf(width, room * 0.90 * Card3D.SIZE.x / Card3D.SIZE.y)
+		center.y = minf(center.y, top + room * 0.5)
 	for i in _cards.size():
 		var d := i - _at
 		var near := clampf(1.0 - absf(d), 0.0, 1.0)

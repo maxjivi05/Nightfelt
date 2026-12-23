@@ -9,6 +9,7 @@ var hud: Hud
 var fps: Label
 var _last := {}
 var _gpu := 0.0
+var _backed := -1000
 
 
 func _ready() -> void:
@@ -25,20 +26,14 @@ func _ready() -> void:
 	layer = CanvasLayer.new()
 	add_child(layer)
 	root = Control.new()
-	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(root)
 	fps = Kit.label("", 28, Kit.MUTED)
-	fps.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	fps.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
 	fps.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	fps.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	var pill := StyleBoxFlat.new()
-	pill.bg_color = Color(0.03, 0.04, 0.08, 0.8)
-	pill.set_corner_radius_all(18)
-	pill.set_content_margin_all(8)
-	pill.content_margin_left = 20
-	pill.content_margin_right = 20
-	fps.add_theme_stylebox_override("normal", pill)
+	Kit.pill(fps)
 	layer.add_child(fps)
 	get_viewport().size_changed.connect(_resize)
 	_resize()
@@ -136,6 +131,14 @@ func leave() -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		var now := Time.get_ticks_msec()
+		if now - _backed < 250:
+			return
+		_backed = now
+		var sheets := get_tree().get_nodes_in_group("sheets")
+		if not sheets.is_empty():
+			sheets[-1].back()
+			return
 		if hud:
 			hud._open_menu()
 		elif home:

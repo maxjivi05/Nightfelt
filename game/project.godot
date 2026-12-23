@@ -2,6 +2,7 @@ config_version=5
 
 [application]
 
+config/quit_on_go_back=false
 config/name="Nightfelt"
 config/version="0.1.0"
 run/main_scene="res://main.tscn"

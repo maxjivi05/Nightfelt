@@ -28,6 +28,17 @@ static func font(display := false, weight := 500) -> Font:
 	return _fonts[key]
 
 
+static func pill(l: Label) -> Label:
+	var box := StyleBoxFlat.new()
+	box.bg_color = Color(0.03, 0.045, 0.095, 0.86)
+	box.set_corner_radius_all(40)
+	box.set_content_margin_all(10)
+	box.content_margin_left = 30
+	box.content_margin_right = 30
+	l.add_theme_stylebox_override("normal", box)
+	return l
+
+
 static func label(text: String, size := 38, color := IVORY, display := false, weight := 500) -> Label:
 	var l := Label.new()
 	l.text = text

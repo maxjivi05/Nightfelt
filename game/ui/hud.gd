@@ -18,6 +18,7 @@ var _corner: Container
 var _bid := 0
 var _margins := Vector4.ZERO
 var _message: Label
+var _was_portrait := false
 
 const TONES := [Color("d8a650"), Color("6f9ee8"), Color("79cfa0"), Color("e0828a"), Color("b492dd")]
 
@@ -28,7 +29,8 @@ func _init(m: Match, w: World) -> void:
 
 
 func _ready() -> void:
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	_was_portrait = world.portrait
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_top = Kit.row(20)
 	add_child(_top)
@@ -71,6 +73,10 @@ func _ready() -> void:
 	resized.connect(layout)
 	world.framed.connect(layout)
 	layout.call_deferred()
+	if game.human:
+		_on_turn.call_deferred()
+	elif game.view.get("hand_over", false):
+		_summary.call_deferred()
 
 
 func layout() -> void:
@@ -85,6 +91,9 @@ func layout() -> void:
 	_corner.position = Vector2(v.x - _margins.z - 28 - _corner.size.x, t)
 	game.set_area(Rect2(_margins.x, _margins.y, v.x - _margins.x - _margins.z, v.y - _margins.y - _margins.w))
 	refresh()
+	if world.portrait != _was_portrait:
+		_was_portrait = world.portrait
+		_offer()
 	_place_floating()
 
 
@@ -127,6 +136,8 @@ func _action_spot(s: Vector2, v: Vector2) -> Vector2:
 
 func _message_spot(v: Vector2) -> Vector2:
 	var y: float = (_actions.position.y if _actions and world.portrait else _hand_top(v)) - _message.size.y - 18
+	if not world.portrait and not game.is_dice():
+		y -= game.hand_metrics(maxi(game.hand(0).size(), 1)).height * 0.17
 	if game.is_dice() and _actions:
 		y = _actions.position.y - _message.size.y - 16
 	return Vector2((v.x - _message.size.x) * 0.5, y)
@@ -243,10 +254,7 @@ func _say(text: String) -> void:
 		_message = null
 	if text == "":
 		return
-	_message = Kit.label(text, 36, Kit.IVORY, false, 550)
-	_message.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.8))
-	_message.add_theme_constant_override("shadow_outline_size", 12)
-	_message.add_theme_constant_override("shadow_offset_y", 2)
+	_message = Kit.pill(Kit.label(text, 34, Kit.IVORY, false, 550))
 	add_child(_message)
 
 
@@ -266,7 +274,7 @@ func _show_actions(list: Array) -> void:
 		_actions = null
 	if list.is_empty():
 		return
-	var tall := not world.portrait and list.size() > 2 and not game.is_dice()
+	var tall := not world.portrait and list.size() > 1 and not game.is_dice()
 	_actions = Kit.column(16) if tall else Kit.row(20)
 	for a in list:
 		var b := Kit.button(a[0], a[2] if a.size() > 2 else false)
@@ -322,7 +330,7 @@ func _offer() -> void:
 			_say(tr("Draw a card"))
 			_show_actions([[tr("Stock"), _move.bind("draw_stock"), true], [tr("Discard pile"), _move.bind("draw_discard"), false, not game.engine.is_legal({"type": "draw_discard"})]])
 		"buy":
-			_say(tr("Buy this card for one more from the stock?"))
+			_say(tr("Buy this card?"))
 			_show_actions([[tr("No thanks"), _move.bind("decline")], [tr("Buy"), _move.bind("buy"), true]])
 		"play":
 			if game.is_melding():
@@ -514,7 +522,7 @@ func toast(text: String) -> void:
 	b.modulate.a = 0.0
 	var t := b.create_tween()
 	t.tween_property(b, "modulate:a", 1.0, 0.15)
-	t.tween_interval(1.7)
+	t.tween_interval(maxf(1.7, text.length() * 0.09))
 	t.tween_property(b, "modulate:a", 0.0, 0.3)
 	t.tween_callback(b.queue_free)
 	b.tree_exited.connect(func(): if _toast == b: _toast = null)
