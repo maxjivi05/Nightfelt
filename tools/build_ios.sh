@@ -12,6 +12,7 @@ library() {
 	libtool -static -o "$out" "$bin/libnightfelt.ios.template_$target.arm64$suffix.a" ".tools/godot-cpp/bin/libgodot-cpp.ios.template_$target.arm64$suffix.a"
 }
 mkdir -p build/ios/device build/ios/simulator
+"$scons" platform=macos arch=arm64 target=template_debug api_version=4.7 -j"$(sysctl -n hw.ncpu)" -s
 for target in debug release; do
 	library "$target" no "" build/ios/device/libnightfelt.a
 	library "$target" yes ".simulator" build/ios/simulator/libnightfelt.a

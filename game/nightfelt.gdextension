@@ -6,6 +6,7 @@ reloadable = false
 
 [libraries]
 
+macos.debug.arm64 = "res://bin/libnightfelt.macos.template_debug.arm64.dylib"
 linux.debug.x86_64 = "res://bin/libnightfelt.linux.template_debug.x86_64.so"
 linux.release.x86_64 = "res://bin/libnightfelt.linux.template_release.x86_64.so"
 android.debug.arm64 = "res://bin/libnightfelt.android.template_debug.arm64.so"
