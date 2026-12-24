@@ -5,7 +5,7 @@ name=$1
 out=$2
 app=build/ios/simulator/derived/Build/Products/Debug-iphonesimulator/Nightfelt.app
 bundle=com.maxjivi05.nightfelt
-limit=${LIMIT:-420}
+limit=${LIMIT:-720}
 mkdir -p "$out"
 device=$(xcrun simctl list devices available -j | python3 tools/ios/pick_device.py "$name") || exit 1
 echo "$name is $device"

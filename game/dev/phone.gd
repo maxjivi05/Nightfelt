@@ -59,7 +59,7 @@ func _show(tag: String) -> void:
 	print("PHONE %s %.0fx%.0f, window %s, safe %s, margins %s, %.0f fps" % [tag, view.x, view.y, DisplayServer.window_get_size(), DisplayServer.get_display_safe_area(), Kit.safe_margins(view), rate])
 	if args.has("hold"):
 		print("PHONE READY ", tag)
-		await _until(func(): return FileAccess.file_exists("user://go_" + tag), "the picture of " + tag)
+		await _until(func(): return FileAccess.file_exists("user://go_" + tag), "the picture of " + tag, 180.0)
 
 
 func _turn(landscape: bool) -> void:
