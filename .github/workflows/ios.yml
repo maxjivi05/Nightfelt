@@ -2,47 +2,160 @@ name: iOS
 
 on:
   workflow_dispatch:
+    inputs:
+      simulator:
+        description: Run the app on an iPhone and an iPad simulator
+        type: boolean
+        default: true
+      native:
+        description: Run the same screens on macOS with Metal
+        type: boolean
+        default: false
   workflow_call:
+    inputs:
+      simulator:
+        type: boolean
+        default: false
+      native:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  GODOT_VERSION: 4.8-stable
+  GODOT_CPP_COMMIT: 7d69bf214ce5f4bd2a75ce9047f606bdd536e679
+  DOWNLOADS: https://github.com/godotengine/godot-builds/releases/download/4.8-stable
 
 jobs:
-  ipa:
-    runs-on: macos-26
-    timeout-minutes: 90
-    env:
-      GODOT_VERSION: 4.8-stable
-      GODOT_CPP_COMMIT: 7d69bf214ce5f4bd2a75ce9047f606bdd536e679
+  project:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/cache@v4
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            .tools
+            !.tools/dl
+            .sconsign.dblite
+            build/obj
+          key: ios-project-${{ hashFiles('tools/setup.sh', 'tools/fetch_opus.sh') }}-${{ hashFiles('SConstruct', 'core/src/**', 'extension/**') }}
+          restore-keys: ios-project-${{ hashFiles('tools/setup.sh', 'tools/fetch_opus.sh') }}-
+      - uses: actions/cache@v6
+        with:
+          path: |
+            game/.godot/imported
+            game/**/*.import
+          key: ios-project-import-${{ env.GODOT_VERSION }}-${{ hashFiles('game/**/*.import', 'game/textures/**', 'game/shaders/**', 'game/icons/**', 'game/sounds/**', 'game/icon.png') }}
+      - name: Tools
+        run: tools/setup.sh ios
+      - name: Libraries for the editor
+        run: tools/build_ios.sh host
+      - name: Xcode projects
+        run: tools/build_ios.sh projects release
+      - name: Pack
+        run: |
+          mkdir -p build/pack
+          tar -C build/ios -cf - device | zstd -q -T0 -3 -o build/pack/device.tar.zst
+          tar -C build/ios -cf - simulator engine | zstd -q -T0 -3 -o build/pack/simulator.tar.zst
+          find game -name '*.import' > build/pack/native.txt
+          tar -cf - game/.godot game/project.godot -T build/pack/native.txt | zstd -q -T0 -3 -o build/pack/native.tar.zst
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ios-project-device
+          path: build/pack/device.tar.zst
+          compression-level: 0
+          retention-days: 1
+      - uses: actions/upload-artifact@v7
+        if: inputs.simulator
+        with:
+          name: ios-project-simulator
+          path: build/pack/simulator.tar.zst
+          compression-level: 0
+          retention-days: 1
+      - uses: actions/upload-artifact@v7
+        if: inputs.native
+        with:
+          name: ios-project-native
+          path: build/pack/native.tar.zst
+          compression-level: 0
+          retention-days: 1
+
+  ipa:
+    needs: project
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache/restore@v6
+        id: libraries
         with:
           path: |
             .tools/godot-cpp
             .tools/opus-1.6.1
-            ~/godot-download
-          key: ios-${{ env.GODOT_VERSION }}-${{ env.GODOT_CPP_COMMIT }}-${{ hashFiles('tools/fetch_opus.sh') }}
+            .sconsign.dblite
+            build/obj
+            build/ios/engine/libmetal-*.a
+          key: ios-libraries-${{ env.GODOT_CPP_COMMIT }}-${{ hashFiles('SConstruct', 'tools/fetch_opus.sh', 'tools/build_ios.sh', 'tools/ios/*', 'core/src/**', 'extension/**') }}
+          restore-keys: ios-libraries-${{ env.GODOT_CPP_COMMIT }}-
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: ios-project-*
+          merge-multiple: true
+          path: build/pack
       - name: Tools
         run: |
           pipx install scons
           if [ ! -d .tools/godot-cpp/.git ]; then
-            git clone https://github.com/godotengine/godot-cpp .tools/godot-cpp
-            git -C .tools/godot-cpp checkout "$GODOT_CPP_COMMIT"
+            git clone -q https://github.com/godotengine/godot-cpp .tools/godot-cpp
+            git -C .tools/godot-cpp checkout -q "$GODOT_CPP_COMMIT"
           fi
-          mkdir -p ~/godot-download
-          base=https://github.com/godotengine/godot-builds/releases/download/$GODOT_VERSION
-          for f in Godot_v${GODOT_VERSION}_macos.arm64.zip Godot_v${GODOT_VERSION}_export_templates.tpz; do
-            [ -f ~/godot-download/$f ] || curl -fL --retry 4 -o ~/godot-download/$f $base/$f
+          mkdir -p build/ios
+          for part in build/pack/device.tar.zst build/pack/simulator.tar.zst; do
+            [ ! -f "$part" ] || zstd -dc "$part" | tar -C build/ios -xf -
           done
-          unzip -q ~/godot-download/Godot_v${GODOT_VERSION}_macos.arm64.zip -d .tools/app
-          templates="$HOME/Library/Application Support/Godot/export_templates/4.8.stable"
-          mkdir -p "$templates"
-          unzip -qj ~/godot-download/Godot_v${GODOT_VERSION}_export_templates.tpz templates/ios.zip templates/version.txt -d "$templates"
-          echo "GODOT=$PWD/.tools/app/Godot.app/Contents/MacOS/Godot" >> "$GITHUB_ENV"
-      - name: Voice codec source
-        run: tools/fetch_opus.sh
-      - name: Build
-        run: tools/build_ios.sh release
-      - uses: actions/upload-artifact@v4
+      - name: App for devices
+        run: tools/build_ios.sh package release
+      - uses: actions/upload-artifact@v7
         with:
           name: nightfelt-ios
           path: build/*.ipa
+          compression-level: 0
           if-no-files-found: error
+      - name: App for the simulator
+        id: simulator
+        if: inputs.simulator && !cancelled()
+        run: tools/build_ios.sh simulator
+      - uses: actions/cache/save@v6
+        if: inputs.simulator && !cancelled() && steps.libraries.outputs.cache-hit != 'true'
+        with:
+          path: |
+            .tools/godot-cpp
+            .tools/opus-1.6.1
+            .sconsign.dblite
+            build/obj
+            build/ios/engine/libmetal-*.a
+          key: ${{ steps.libraries.outputs.cache-primary-key }}
+      - name: iPhone
+        if: inputs.simulator && !cancelled() && steps.simulator.outcome == 'success'
+        run: tools/run_ios_simulator.sh "iPhone 17 Pro" build/proof/iphone
+      - name: iPad
+        if: inputs.simulator && !cancelled() && steps.simulator.outcome == 'success'
+        run: tools/run_ios_simulator.sh "iPad Pro 11-inch (M5)" build/proof/ipad
+      - name: Native Metal
+        if: inputs.native && !cancelled()
+        run: |
+          zstd -dc build/pack/native.tar.zst | tar -xf -
+          curl -fsSL --retry 4 -o "$RUNNER_TEMP/godot.zip" "$DOWNLOADS/Godot_v${GODOT_VERSION}_macos.arm64.zip"
+          echo "3df1db4f3b3ecfaf9d759166e3129881a3cf88e3c2ad9190cbd6d7831c42826aa13aa468e71d83c27368c6fabd0f5689b6902ce3ce350e60a04ac081ae8991b5  $RUNNER_TEMP/godot.zip" | shasum -a 512 -c -
+          unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP"
+          tools/build_ios.sh host
+          GODOT=$RUNNER_TEMP/Godot.app/Contents/MacOS/Godot tools/run_metal_native.sh build/proof/native
+      - uses: actions/upload-artifact@v7
+        if: (inputs.simulator || inputs.native) && !cancelled()
+        with:
+          name: nightfelt-ios-proof
+          path: build/proof
+          retention-days: 14

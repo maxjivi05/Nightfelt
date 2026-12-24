@@ -29,6 +29,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
+          pattern: nightfelt-*
           path: files
           merge-multiple: true
       - name: Name the files

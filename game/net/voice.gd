@@ -204,6 +204,7 @@ func _update() -> void:
 		_close()
 	if live != _told:
 		_told = live
+		VoiceCodec.use_voice_session(live)
 		if is_instance_valid(_link):
 			_link.set_voice(live)
 	if not live:

@@ -1,4 +1,5 @@
 #include "voice.h"
+#include "session.h"
 
 #include <godot_cpp/core/class_db.hpp>
 
@@ -91,7 +92,12 @@ void VoiceCodec::forget(int seat) {
 		receivers[size_t(seat)].reset();
 }
 
+bool VoiceCodec::use_voice_session(bool on) {
+	return nf::use_voice_session(on);
+}
+
 void VoiceCodec::_bind_methods() {
+	ClassDB::bind_static_method("VoiceCodec", D_METHOD("use_voice_session", "on"), &VoiceCodec::use_voice_session);
 	ClassDB::bind_method(D_METHOD("set_rate", "rate"), &VoiceCodec::set_rate);
 	ClassDB::bind_method(D_METHOD("set_wary", "value"), &VoiceCodec::set_wary);
 	ClassDB::bind_method(D_METHOD("feed", "mic", "speaker"), &VoiceCodec::feed);

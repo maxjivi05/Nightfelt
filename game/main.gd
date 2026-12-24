@@ -23,6 +23,7 @@ func _ready() -> void:
 			Config.persist = false
 			Config.data.graphics[kv[0].substr(4)] = float(kv[1])
 	_scale_ui()
+	VoiceCodec.use_voice_session(false)
 	world = World.new()
 	add_child(world)
 	layer = CanvasLayer.new()

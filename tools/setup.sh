@@ -25,6 +25,7 @@ for platform in "$@"; do
 	linux) wanted+=(linux_debug.x86_64 linux_release.x86_64) ;;
 	windows) wanted+=(windows_debug_x86_64.exe windows_release_x86_64.exe) ;;
 	android) wanted+=(android_debug.apk android_release.apk android_source.zip) ;;
+	ios) wanted+=(ios.zip) ;;
 	*) echo "unknown platform $platform" >&2; exit 2 ;;
 	esac
 done

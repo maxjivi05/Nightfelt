@@ -33,6 +33,8 @@ objects = [codec.SharedObject(build + "/" + opus + "/" + f) for f in files]
 
 env.Append(CPPPATH=["core/src", "extension", opus + "/include"])
 sources = [build + "/" + str(f) for f in Glob("core/src/*.cpp") + Glob("extension/*.cpp")]
+if env["platform"] == "ios":
+    sources += env.SharedObject(build + "/extension/session.mm", CCFLAGS=env["CCFLAGS"] + ["-fobjc-arc"])
 name = "game/bin/libnightfelt" + env["suffix"]
 if env["platform"] == "ios":
     library = env.StaticLibrary(name + ".a", sources + objects)
