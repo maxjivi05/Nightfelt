@@ -37,8 +37,10 @@ class Line {
 	log: any[] = [];
 	voice: Buffer[] = [];
 	closed = 0;
+	id: string;
 	on: (m: any) => void = () => {};
 	constructor(path: string, who: Account, secret = who.secret) {
+		this.id = who.id;
 		this.ws = new WebSocket(BASE.replace("http", "ws") + path, { headers: { authorization: `Bearer ${who.id}.${secret}` } });
 		this.ws.on("message", (d: Buffer, binary: boolean) => {
 			if (binary) return void this.voice.push(d);
@@ -405,16 +407,28 @@ async function seats() {
 		const { code } = await room(ann, kind, 4, {}, limit);
 		const join = async (who: Account) => {
 			const line = new Line(`/v1/rooms/${code}?pick=1`, who);
-			await line.wait(m => m.t === "table", who.nick + " arrives");
+			const first = await line.wait(m => m.t === "table", who.nick + " arrives");
+			if (first.stage !== "lobby") await line.wait(m => m.t === "sync", who.nick + " sees the game");
 			return line;
 		};
 		return { code, join };
 	};
 	const at = (line: Line) => line.last("table").seat;
-	const asks = async (line: Line, m: unknown) => {
-		line.log = line.log.filter(x => x.t !== "denied");
+	const asks = async (line: Line, m: any) => {
+		line.log = line.log.filter(x => x.t !== "denied" && x.t !== "sync");
+		const me = [ann, bob, cy, dee, eve].find(p => p.id === line.id)!.id;
+		const done = () => {
+			const now = line.last("table");
+			if (line.last("denied")) return true;
+			if (m.t === "sit") return now.seat === m.seat || now.moves[me] === m.seat;
+			if (m.t === "stand") return now.seat === -1;
+			return m.t === "stay" && now.moves[me] === undefined;
+		};
 		line.send(m);
-		await sleep(120);
+		for (const end = Date.now() + 4000; Date.now() < end && !done(); ) await sleep(5);
+		check(done(), `an answer to ${JSON.stringify(m)}`);
+		if (m.t !== "stay" && !line.last("denied") && line.last("table").stage !== "lobby" && line.last("table").moves[me] === undefined) await line.wait(x => x.t === "sync", "the new view");
+		await sleep(60);
 		return line.last("denied")?.why;
 	};
 	const t = await open("hearts");
@@ -423,7 +437,7 @@ async function seats() {
 	check(at(b) === -1 && a.last("table").watching.length === 1, "a guest stands until picking a seat");
 	check(!(await asks(b, { t: "sit", seat: 2 })) && at(b) === 2 && !a.last("table").watching.length, "a guest picks the seat across");
 	check((await asks(a, { t: "sit", seat: 2 })) === "taken" && at(a) === 0 && at(b) === 2, "a person keeps the seat, even from the host");
-	await asks(b, { t: "sit", seat: 9 });
+	b.send({ t: "sit", seat: 9 });
 	await asks(b, { t: "sit", seat: 1 });
 	check(at(b) === 1, "an empty seat is free to take in the lobby");
 	await asks(b, { t: "stand" });
