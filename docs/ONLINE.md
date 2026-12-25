@@ -4,7 +4,7 @@
 
 ## Hidden cards
 
-A phone never receives another seat's cards. For each seat the room clones the game, reshuffles everything that seat cannot know (`Game::conceal`), and sends that snapshot. The phone loads it with `Game::restore`, so legality checks and layout use the same engine as offline play. Hidden cards in events are `-1`. Hidden card ids inside a snapshot are random and change with every update. `core/tests/test_wire.cpp` proves that two deals a seat cannot tell apart give identical bytes.
+A phone never receives another seat's cards. For each seat the room clones the game, reshuffles everything that seat cannot know (`Game::conceal`), and sends that snapshot. The phone loads it with `Game::restore`, so legality checks and layout use the same engine as offline play. Hidden cards in events are `-1`. Hidden card ids inside a snapshot are random and change with every update. `core/tests/test_wire.cpp` proves that two deals a seat cannot tell apart give identical bytes. Somebody who is watching has no seat (`-1`), so every hand is hidden from them.
 
 ## Accounts
 
@@ -18,13 +18,14 @@ From the server: `me {me, quiet, friends[{id,nick,code,online}], asks, blocked, 
 
 ## Rooms
 
-`POST /v1/rooms {kind, seats, options, limit}` returns `{code}`. Then `GET /v1/rooms/CODE` (WebSocket).
+`POST /v1/rooms {kind, seats, options, limit}` returns `{code}`. Then `GET /v1/rooms/CODE?pick=1` (WebSocket). Without `pick` the room gives out the first free seat itself and refuses once the game has started, as version 0.2.0 and older expect.
 
-To the server: `sit {seat}`, `start`, `move {seq, type, a, cards}`, `next`, `back`, `chat {text}`, `react {r: 0-11}`, `voice {on}`, `mute {id, on}`, `hide {id, on}`, `remove {id}`, `report {id, reason}`, `leave`. Binary frames are voice packets, at most 1200 bytes and 20 a second.
+To the server: `sit {seat}`, `stand`, `stay`, `start`, `move {seq, type, a, cards}`, `next`, `back`, `chat {text}`, `react {r: 0-11}`, `voice {on}`, `mute {id, on}`, `hide {id, on}`, `remove {id}`, `report {id, reason}`, `leave`. Binary frames are voice packets, at most 1200 bytes and 20 a second.
 
 From the server:
 
-- `table {code, kind, seats, options, limit, host, stage: lobby|play|between|over, ready, players[null | {id,nick,away,here,voice}], seat, due}`. A null player is a bot.
+- `table {code, kind, seats, options, limit, host, stage: lobby|play|between|over, ready, players[null | {id,nick,away,here,voice}], watching[{id,nick}], moves{id: seat}, seen, seat, due}`. A null player is a bot, and `seat` is -1 for somebody watching.
+- `denied {why: taken|full|nobody}` answers `sit`, `stand` or `start`.
 - `steps {seq, steps[{e: events, s: base64 snapshot}], due}`, one step per move, in order.
 - `sync {seq, state}` after joining a running game or when a move was refused.
 - `chat {id, seat, text}`, `react {id, seat, r}`, `reported`.
@@ -38,6 +39,15 @@ Events are `{t, p, a, b, c, n}`: the index of the event type in `EVENTS`, player
 A turn keeps its deadline when somebody joins or drops, so reconnecting never buys time. If every person at the table is away, play stops with `due: 0` until one of them moves, sends `back` or reconnects. In the lobby and after a match, the host role passes to somebody present as soon as the host is gone, and stays there.
 
 A person can be reported once per table by the same player, and a player can file 20 reports a day. Reports are deleted after 90 days.
+
+## Seats
+
+The host starts in the first seat. Everybody else stands until they pick one. Seats 0 and 2 are partners, and so are 1 and 3.
+
+- An empty seat or a bot's seat can be taken. A person keeps theirs until they stand up, leave or are removed.
+- Somebody who has held cards in the current hand cannot sit down behind other cards. Their move is kept in `moves` until the next deal, and `stay` cancels it. `seen` survives leaving and rejoining. Ten Thousand has no hidden cards, so moves there are instant.
+- Up to 12 people can watch. They can chat, but not react, talk or play.
+- With nobody seated the game waits.
 
 ## Voice
 
@@ -57,7 +67,7 @@ With a local server on port 8801:
 .tools/bin/godot --headless --path game -- server=http://127.0.0.1:8801 account=ada online=1
 ```
 
-`online=1` plays a match of each game against other players and compares the screen with the engine and with another seat. `voice=1` checks voice, `idle=1` checks timeouts, invites, removal and account deletion, and `tour=1 out=shot.png` takes a picture of every screen.
+`online=1` plays a match of each game against other players and compares the screen with the engine and with another seat. `seats=1` moves between seats, `seats=hearts,rummy` watches those games, `voice=1` checks voice, `idle=1` checks timeouts, invites, removal and account deletion, and `tour=1 out=shot.png` takes a picture of every screen.
 
 ## Push
 

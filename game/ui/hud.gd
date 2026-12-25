@@ -23,6 +23,7 @@ var _link: Label
 var _board: Sheet
 var _next: Button
 var _asked := false
+var _goal := -1
 var voice: Voice
 var _mic: Button
 var _sitting := {}
@@ -66,6 +67,7 @@ func _ready() -> void:
 			Kit.open(ChatSheet.new()))
 		_shortcut(_chat, KEY_C)
 		_corner.add_child(_chat)
+	if game.net and not game.watching:
 		var smile := Kit.icon_button("smile", tr("Reactions"))
 		smile.pressed.connect(func(): Kit.open(ReactSheet.new()))
 		_shortcut(smile, KEY_R)
@@ -74,7 +76,7 @@ func _ready() -> void:
 		_mic.pressed.connect(_toggle_mic)
 		_shortcut(_mic, KEY_M)
 		_corner.add_child(_mic)
-	if not game.is_dice():
+	if not game.is_dice() and not game.watching:
 		var sort := Kit.icon_button("sort", tr("Sort hand"))
 		sort.pressed.connect(game.resort)
 		_shortcut(sort, KEY_S)
@@ -89,7 +91,7 @@ func _ready() -> void:
 		p.seat = s
 		p.who = game.people[s].name
 		p.tone = TONES[s] if not Games.INFO[game.kind].teams else (TONES[0] if s % 2 == 0 else TONES[1])
-		p.tapped.connect(func(): Kit.open(PersonSheet.new(game.net.player(s), voice, s)))
+		p.tapped.connect(_tap_plate.bind(s))
 		add_child(p)
 		plates.append(p)
 	game.state_changed.connect(refresh)
@@ -108,6 +110,14 @@ func _ready() -> void:
 		_on_turn.call_deferred()
 	elif game.view.get("hand_over", false):
 		_summary.call_deferred()
+
+
+func _tap_plate(seat: int) -> void:
+	var who = game.net.player(seat)
+	if who:
+		Kit.open(PersonSheet.new(who, voice, seat))
+	else:
+		SeatMap.ask(game.net.far(seat))
 
 
 func _toggle_mic() -> void:
@@ -131,6 +141,34 @@ func _exit_tree() -> void:
 
 
 func _join_in() -> void:
+	if not game.watching:
+		_open_voice()
+	game.net.changed.connect(_hush)
+	game.net.seated.connect(_meet)
+	game.net.linked.connect(_on_link)
+	game.net.reacted.connect(func(seat, which):
+		if seat >= 0:
+			plates[seat].react(which, _low(seat)))
+	game.net.chatted.connect(func(line):
+		if get_tree().get_first_node_in_group("chat"):
+			return
+		Kit.badge(_chat, game.net.unread)
+		if line.mine:
+			return
+		Sound.play("message")
+		var text: String = line.text if line.text.length() < 30 else line.text.left(28).strip_edges() + "…"
+		if line.seat >= 0:
+			plates[line.seat].say(text, 0, _low(line.seat))
+		else:
+			Kit.toast("%s: %s" % [line.nick, text]))
+	game.state_changed.connect(func():
+		if _board and not game.view.hand_over:
+			_board.close()
+			_board = null)
+	_meet()
+
+
+func _open_voice() -> void:
 	voice = Voice.new()
 	add_child(voice)
 	voice.attach(game.net)
@@ -141,22 +179,6 @@ func _join_in() -> void:
 		Sound.talking(seat, on)
 		if seat >= 0 and seat < plates.size():
 			plates[seat].talking = on)
-	game.net.changed.connect(_hush)
-	game.net.seated.connect(_meet)
-	game.net.linked.connect(_on_link)
-	game.net.reacted.connect(func(seat, which): plates[seat].react(which, _low(seat)))
-	game.net.chatted.connect(func(line):
-		if get_tree().get_first_node_in_group("chat"):
-			return
-		Kit.badge(_chat, game.net.unread)
-		if not line.mine and line.seat > 0:
-			Sound.play("message")
-			plates[line.seat].say(line.text if line.text.length() < 30 else line.text.left(28).strip_edges() + "…", 0, _low(line.seat)))
-	game.state_changed.connect(func():
-		if _board and not game.view.hand_over:
-			_board.close()
-			_board = null)
-	_meet()
 
 
 func _low(seat: int) -> bool:
@@ -175,6 +197,8 @@ func _on_link(on: bool) -> void:
 
 
 func _hush() -> void:
+	if voice == null:
+		return
 	for p in plates:
 		var who = game.net.player(p.seat)
 		var id: String = who.id if who else ""
@@ -193,8 +217,17 @@ func _meet() -> void:
 	_hush()
 	for p in plates:
 		p.who = game.people[p.seat].name
-		p.open = p.seat != Match.ME and game.net.player(p.seat) != null
+		p.open = not game.mine(p.seat)
 	refresh()
+	if game.watching:
+		_offer_seat()
+		_update_board()
+		return
+	var goal: int = game.net.table.moves.get(game.net.me.id, -1)
+	if goal != _goal:
+		_goal = goal
+		if goal >= 0:
+			Kit.toast(tr("You'll take %s's seat after this hand") % game.net.sitter(goal))
 	var me = game.net.player(Match.ME)
 	if me and me.away and not _asked:
 		_asked = true
@@ -207,8 +240,28 @@ func _meet() -> void:
 	_update_board()
 
 
+func _seat_open() -> bool:
+	var table: Dictionary = game.net.table
+	return range(table.seats).any(func(s): return table.players[s] == null and game.net.promised(s) == "")
+
+
+func _starts_again() -> bool:
+	return game.view.match_over and (not game.watching or game.net.hosting())
+
+
+func _offer_seat() -> void:
+	var open := _seat_open()
+	if open != (_actions != null):
+		_show_actions([[tr("Take a seat"), func(): Kit.open(SeatSheet.new()), true]] if open else [])
+	_place_floating()
+
+
 func _update_board() -> void:
 	if _next == null or not is_instance_valid(_next):
+		return
+	if game.watching and not _starts_again():
+		_next.text = tr("Take a seat")
+		_next.visible = _seat_open()
 		return
 	var over: bool = game.view.match_over
 	var ready: bool = game.net.me.get("id", "") in game.net.table.get("ready", [])
@@ -351,7 +404,7 @@ func _crowding(p: Plate) -> float:
 	var others := plates.filter(func(q): return q != p).map(func(q): return Rect2(q.position, q.size))
 	if game.is_melding():
 		others.append(game.pile_rect())
-	if p.seat == Match.ME and not world.portrait and not game.is_dice():
+	if game.mine(p.seat) and not world.portrait and not game.is_dice():
 		others.append(game.hand_rect())
 	var worst := 0.0
 	for r in others:
@@ -360,7 +413,7 @@ func _crowding(p: Plate) -> float:
 
 
 func _hand_top(v: Vector2) -> float:
-	if game.is_dice():
+	if game.is_dice() or game.watching:
 		return v.y - _margins.w - 190
 	var n := maxi(game.hand(0).size(), 1)
 	var m := game.hand_metrics(n)
@@ -372,7 +425,7 @@ func _hand_top(v: Vector2) -> float:
 
 func _action_spot(s: Vector2, v: Vector2) -> Vector2:
 	if world.portrait or game.is_dice():
-		return Vector2((v.x - s.x) * 0.5, _hand_top(v) - s.y - 34) if not game.is_dice() else Vector2((v.x - s.x) * 0.5, v.y - _margins.w - s.y - 40)
+		return Vector2((v.x - s.x) * 0.5, _hand_top(v) - s.y - 34) if not (game.is_dice() or game.watching) else Vector2((v.x - s.x) * 0.5, v.y - _margins.w - s.y - 40)
 	return Vector2(v.x - _margins.z - s.x - 34, v.y - _margins.w - s.y - 34)
 
 
@@ -391,7 +444,7 @@ func _tight(p: Plate, v: Vector2) -> bool:
 
 func _plate_spot(p: Plate, v: Vector2) -> Vector2:
 	var pad := 24.0
-	if p.seat == Match.ME:
+	if game.mine(p.seat):
 		if world.portrait:
 			var low := _hand_top(v) - p.size.y - 14
 			var y := _hand_top(v) - p.size.y - (184 if not game.is_dice() else 130)
@@ -409,7 +462,7 @@ func _plate_spot(p: Plate, v: Vector2) -> Vector2:
 	elif world.portrait and _tight(p, v) and not game.is_dice() and game.seats != 3:
 		at = Vector2(0.0 if side.x < 0.0 else v.x, _margins.y + 206) if game.seats == 5 else Vector2(a.x - 170 - p.size.x, _margins.y + 140)
 	elif world.portrait:
-		at = Vector2(a.x - p.size.x * 0.5, a.y - 104 - p.size.y)
+		at = Vector2(a.x - p.size.x * 0.5, a.y - 104 - p.size.y if side.y < 0.5 else a.y + 104)
 	elif game.is_dice():
 		at = Vector2(a.x - p.size.x * 0.5, a.y - p.size.y * 0.5)
 	elif game.seats == 5:
@@ -434,7 +487,14 @@ func refresh() -> void:
 	for c in _status_row.get_children():
 		c.queue_free()
 		_status_row.remove_child(c)
-	if teams:
+	if game.watching:
+		_status_row.add_child(Kit.label(tr("Watching"), 30, Kit.MUTED))
+		if teams:
+			for s in 2:
+				_status_row.add_child(Kit.label(_number(view.scores[s]), 44, TONES[s], false, 700))
+		else:
+			_status_row.add_child(Kit.label(_heading(view), 34, Kit.IVORY, false, 600))
+	elif teams:
 		_status_row.add_child(Kit.label(tr("You"), 30, Kit.MUTED))
 		_status_row.add_child(Kit.label(_number(view.scores[0]), 44, Kit.BRASS, false, 700))
 		_status_row.add_child(Kit.label(_number(view.scores[1]), 44, TONES[1], false, 700))
@@ -823,13 +883,18 @@ func _open_menu() -> void:
 			sheet.close()
 			voice.set_on(false))
 		c.add_child(hush)
-	for item in [[tr("Resume"), true, func(): sheet.close()], [tr("How to play"), false, func():
+	var items := [[tr("Resume"), true, func(): sheet.close()], [tr("How to play"), false, func():
 			sheet.close()
 			open_rules.emit()], [tr("Settings"), false, func():
 			sheet.close()
 			open_settings.emit()], [tr("Leave the table"), false, func():
 			sheet.close()
-			leave.emit()]]:
+			leave.emit()]]
+	if game.net:
+		items.insert(1, [tr("Seats"), false, func():
+			sheet.close()
+			Kit.open(SeatSheet.new())])
+	for item in items:
 		var b := Kit.button(item[0], item[1])
 		b.pressed.connect(item[2])
 		c.add_child(b)
@@ -840,7 +905,7 @@ func _summary() -> void:
 	var view := game.view
 	var over: bool = view.match_over
 	var teams: bool = Games.INFO[game.kind].teams
-	var won: bool = over and 0 in view.winners
+	var won: bool = over and 0 in view.winners and not game.watching
 	await get_tree().create_timer(0.5).timeout
 	if not is_inside_tree() or (game.net and not game.view.hand_over):
 		return
@@ -848,10 +913,11 @@ func _summary() -> void:
 		_board.close()
 	if over and game.witnessed:
 		Sound.play("match_won" if won else "match_lost")
-		_record(won)
+		if not game.watching:
+			_record(won)
 	elif not over:
 		Sound.play("hand_won" if _took_hand(view.hand_scores) else "hand_lost")
-	var heading := tr("You win") if won else (tr("%s wins") % (tr("The other side") if teams else game.people[view.winners[0]].name) if over and not view.winners.is_empty() else (tr("Hand %d") % view.hand_no))
+	var heading := tr("You win") if won else (tr("%s wins") % (_side(1 if 0 not in view.winners else 0) if teams else game.people[view.winners[0]].name) if over and not view.winners.is_empty() else (tr("Hand %d") % view.hand_no))
 	var sheet := Sheet.new(heading, 860, false)
 	if won:
 		sheet.crown()
@@ -870,7 +936,7 @@ func _summary() -> void:
 	for s in rows:
 		var name: String = game.people[s].name
 		if teams:
-			name = tr("You and %s") % game.people[2].name if s == 0 else tr("%s and %s") % [game.people[1].name, game.people[3].name]
+			name = tr("You and %s") % game.people[2].name if game.mine(s) else _pair(s)
 		var who := Kit.label(name, 38, Kit.IVORY if s == 0 else Kit.MUTED.lightened(0.3), false, 650 if s == 0 else 500)
 		who.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		who.clip_text = true
@@ -897,7 +963,11 @@ func _summary() -> void:
 	if game.net:
 		_next = go
 		_update_board()
+		out.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		go.pressed.connect(func():
+			if game.watching and not _starts_again():
+				Kit.open(SeatSheet.new())
+				return
 			go.disabled = true
 			if over:
 				game.net.tell({"t": "start"})
@@ -915,6 +985,14 @@ func _summary() -> void:
 signal rematch
 
 
+func _pair(side: int) -> String:
+	return tr("%s and %s") % [game.people[side].name, game.people[side + 2].name]
+
+
+func _side(side: int) -> String:
+	return _pair(side) if game.watching else tr("The other side")
+
+
 func _took_hand(points: Array) -> bool:
 	if points.is_empty():
 		return true
@@ -922,10 +1000,12 @@ func _took_hand(points: Array) -> bool:
 
 
 func _result_note(view: Dictionary) -> String:
+	if game.watching and game.kind == "spades":
+		return ""
 	match game.kind:
 		"blackbird":
 			var side: int = view.contract_player % 2
-			var who: String = tr("You") if side == 0 else tr("They")
+			var who: String = _pair(side) if game.watching else (tr("You") if side == 0 else tr("They"))
 			return (tr("%s made the bid of %d") if view.hand_scores[side] > 0 else tr("%s missed the bid of %d")) % [who, view.contract]
 		"spades":
 			return tr("Bags: %d for you, %d for them") % [view.bags[0], view.bags[1]] if int(game.options.get("bags", 1)) else ""

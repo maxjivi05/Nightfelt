@@ -58,6 +58,10 @@ func run() -> void:
 		await _voices()
 		get_tree().quit()
 		return
+	if args.has("seats"):
+		await load("res://dev/seat_check.gd").new().run(self)
+		get_tree().quit()
+		return
 	if args.has("online"):
 		await _online()
 		get_tree().quit()
@@ -259,6 +263,10 @@ func _gather(names: Array) -> void:
 		await g.net.sign_up(n)
 		guests.append(g)
 	await _until(func(): return Online.online() and guests.all(func(g): return g.net.online()), "accounts")
+
+
+func _sit_down(kind: String) -> void:
+	await _sit(kind, SHORT[kind][0], Games.defaults(kind), 0, 0, 0)
 
 
 func _sit(kind: String, seats: int, options: Dictionary, seat: int, count: int, limit := 60) -> bool:
@@ -697,7 +705,10 @@ func _idle() -> void:
 	var row: Node = get_tree().get_nodes_in_group("banner")[0].get_child(0)
 	row.get_child(1).pressed.emit()
 	await _until(func(): return is_instance_valid(main.lobby) and Online.table.get("kind", "") == "rummy", "joined from the banner")
-	_expect(main.game == null and Online.code == bo.net.code and Online.table.seat == 1, "invite leads from one table to the next")
+	_expect(main.game == null and Online.code == bo.net.code and Online.watching(), "invite leads from one table to the next")
+	await _wait(0.4)
+	SeatMap.ask(2)
+	await _until(func(): return Online.table.seat == 2, "the invited player picks a seat")
 	bo.net.tell({"t": "remove", "id": Online.me.id})
 	await _until(func(): return not Online.at_table(), "removed by the host")
 	await _wait(0.4)

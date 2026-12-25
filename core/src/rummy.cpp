@@ -1744,8 +1744,9 @@ void RummyGame::determinize(int observer, Rng &rng) {
 	if (s.stock_public)
 		for (int i = 0; i < s.stock_n; ++i)
 			seen.set(s.stock[i]);
-	for (int i = 0; i < s.hand_n[observer]; ++i)
-		seen.set(s.hand[observer][i]);
+	if (observer >= 0)
+		for (int i = 0; i < s.hand_n[observer]; ++i)
+			seen.set(s.hand[observer][i]);
 	int slots = 0;
 	int old_slots = 0;
 	int hidden[MAX_PLAYERS] = {};
@@ -1777,8 +1778,8 @@ void RummyGame::determinize(int observer, Rng &rng) {
 	}
 	rng.shuffle(held, held_n);
 	rng.shuffle(fresh, fresh_n);
-	for (int i = 1; i < np; ++i) {
-		const int p = (observer + i) % np;
+	for (int i = observer < 0 ? 0 : 1; i < np; ++i) {
+		const int p = (std::max(observer, 0) + i) % np;
 		int n = 0;
 		uint8_t next[MAX_HAND];
 		for (int j = 0; j < s.hand_n[p]; ++j)
