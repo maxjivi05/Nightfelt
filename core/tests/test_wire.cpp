@@ -98,7 +98,7 @@ static void check(const std::string &kind, int seats, const Options &options, in
 					fail(kind, "round trip changed the state", v.phase, -1);
 				if (!plain.empty() && copy->restore(plain.data(), plain.size() - 1))
 					fail(kind, "restore accepted a short snapshot", v.phase, -1);
-				for (int seat = 0; seat < seats; ++seat) {
+				for (int seat = -1; seat < seats; ++seat) {
 					const uint64_t seed = rng.next();
 					const Bytes a = secret_view(*g, seat, seed);
 					auto other = g->clone();
@@ -113,7 +113,7 @@ static void check(const std::string &kind, int seats, const Options &options, in
 					}
 					View w;
 					mine->view(w);
-					if (w.turn != v.turn || w.phase != v.phase || w.scores != v.scores || w.hands.size() != v.hands.size() || (!v.hands.empty() && w.hands[size_t(seat)] != v.hands[size_t(seat)]))
+					if (w.turn != v.turn || w.phase != v.phase || w.scores != v.scores || w.hands.size() != v.hands.size() || (seat >= 0 && !v.hands.empty() && w.hands[size_t(seat)] != v.hands[size_t(seat)]))
 						fail(kind, "seat sees a different table", v.phase, seat);
 					for (size_t p = 0; p < v.hands.size(); ++p)
 						if (w.hands[p].size() != v.hands[p].size())
@@ -140,7 +140,7 @@ static void check(const std::string &kind, int seats, const Options &options, in
 			g->snapshot(end);
 			if (!make_game(kind, seats, options)->restore(end.data(), end.size()))
 				fail(kind, "restore refused a finished hand", "done", -1);
-			for (int seat = 0; seat < seats; ++seat) {
+			for (int seat = -1; seat < seats; ++seat) {
 				const Bytes seen = secret_view(*g, seat, rng.next());
 				if (!make_game(kind, seats, options)->restore(seen.data(), seen.size()))
 					fail(kind, "seat could not load a finished hand", "done", seat);
@@ -150,7 +150,7 @@ static void check(const std::string &kind, int seats, const Options &options, in
 			g->next_hand();
 		}
 		for (const Event &e : log)
-			for (int seat = 0; seat < seats; ++seat) {
+			for (int seat = -1; seat < seats; ++seat) {
 				Event h = e;
 				g->conceal(seat, h);
 				const bool open = h.cards == e.cards;

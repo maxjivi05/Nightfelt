@@ -1474,6 +1474,7 @@ Move TrickGame::rollout_move(Rng &rng, const Profile &who) const {
 }
 
 void TrickGame::determinize(int o, Rng &rng) {
+	const uint64_t own = o >= 0 ? s.hand[o] : 0;
 	uint64_t hole_known = 0;
 	if (s.kind == Kind::Blackbird && o == s.bidder && (s.phase == Phase::Name || s.phase == Phase::Play))
 		hole_known = s.hole;
@@ -1481,14 +1482,14 @@ void TrickGame::determinize(int o, Rng &rng) {
 		if (!s.picked_up || !active(s.dealer))
 			hole_known = bit(s.up_card);
 		else if (o == s.dealer && s.phase == Phase::Play)
-			hole_known = s.hole & ~s.hand[o];
+			hole_known = s.hole & ~own;
 	}
 	uint64_t fixed[5] = {};
 	fixed[4] = hole_known & s.hole;
 	if (s.kind == Kind::Euchre && s.picked_up && active(s.dealer) && o != s.dealer && !(s.played & bit(s.up_card)) && s.hand[s.dealer])
 		if (!(s.voids[s.dealer] & (1 << s.trump)))
 			fixed[s.dealer] |= bit(s.up_card);
-	if (s.kind == Kind::Hearts && s.phase == Phase::Play && s.give_dir) {
+	if (o >= 0 && s.kind == Kind::Hearts && s.phase == Phase::Play && s.give_dir) {
 		fixed[(o + s.give_dir) & 3] |= s.given[o] & ~s.played;
 	}
 
@@ -1497,7 +1498,7 @@ void TrickGame::determinize(int o, Rng &rng) {
 		need[p] = p == o ? 0 : count(s.hand[p]) - count(fixed[p]);
 	need[4] = count(s.hole) - count(fixed[4]);
 
-	uint64_t pool = t->deck & ~s.hand[o] & ~s.played;
+	uint64_t pool = t->deck & ~own & ~s.played;
 	for (uint64_t f : fixed)
 		pool &= ~f;
 
