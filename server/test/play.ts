@@ -399,6 +399,139 @@ async function alerts() {
 	console.log("push checks done");
 }
 
+async function seats() {
+	const [ann, bob, cy, dee, eve] = await Promise.all(["Ann", "Bob", "Cy", "Dee", "Eve"].map(account));
+	const open = async (kind: string, limit = 0) => {
+		const { code } = await room(ann, kind, 4, {}, limit);
+		const join = async (who: Account) => {
+			const line = new Line(`/v1/rooms/${code}?pick=1`, who);
+			await line.wait(m => m.t === "table", who.nick + " arrives");
+			return line;
+		};
+		return { code, join };
+	};
+	const at = (line: Line) => line.last("table").seat;
+	const asks = async (line: Line, m: unknown) => {
+		line.log = line.log.filter(x => x.t !== "denied");
+		line.send(m);
+		await sleep(120);
+		return line.last("denied")?.why;
+	};
+	const t = await open("hearts");
+	const a = await t.join(ann), b = await t.join(bob);
+	check(at(a) === 0, "the host starts in the first seat");
+	check(at(b) === -1 && a.last("table").watching.length === 1, "a guest stands until picking a seat");
+	check(!(await asks(b, { t: "sit", seat: 2 })) && at(b) === 2 && !a.last("table").watching.length, "a guest picks the seat across");
+	check((await asks(a, { t: "sit", seat: 2 })) === "taken" && at(a) === 0 && at(b) === 2, "a person keeps the seat, even from the host");
+	await asks(b, { t: "sit", seat: 9 });
+	await asks(b, { t: "sit", seat: 1 });
+	check(at(b) === 1, "an empty seat is free to take in the lobby");
+	await asks(b, { t: "stand" });
+	check(at(b) === -1, "a player can stand up");
+	await asks(a, { t: "sit", seat: 1 });
+	check(at(a) === 1, "the seat they left can be taken");
+	await asks(b, { t: "sit", seat: 3 });
+	b.ws.terminate();
+	await sleep(200);
+	const b2 = await t.join(bob);
+	check(at(b2) === 3, "a dropped guest gets the same seat back");
+	await asks(a, { t: "stand" });
+	await asks(b2, { t: "stand" });
+	check((await asks(a, { t: "start" })) === "nobody", "a table with nobody seated cannot start");
+	await asks(a, { t: "sit", seat: 0 });
+	await asks(b2, { t: "sit", seat: 2 });
+	a.send({ t: "start" });
+	const start = await a.wait(m => m.t === "steps", "the game starts");
+
+	const c = await t.join(cy);
+	const view = await c.wait(m => m.t === "sync", "a late guest watches");
+	check(at(c) === -1 && view.seq === start.seq, "a watcher sees the same point in the game");
+	await asks(a, { t: "sit", seat: 1 });
+	check(at(a) === 0 && a.last("table").moves[ann.id] === 1, "a player who has seen cards waits for the next hand");
+	check((await asks(c, { t: "sit", seat: 1 })) === "taken", "a promised seat is not given away");
+	await asks(a, { t: "stay" });
+	check(!Object.keys(a.last("table").moves).length, "a player can change their mind");
+	await asks(a, { t: "sit", seat: 3 });
+	await asks(c, { t: "sit", seat: 1 });
+	check(at(c) === 1 && c.last("sync"), "a fresh watcher takes over from the computer at once");
+	await asks(b2, { t: "stand" });
+	await asks(b2, { t: "sit", seat: 0 });
+	check((await asks(b2, { t: "sit", seat: 0 })) === "taken" && at(b2) === -1, "nobody can take a seat with a person in it");
+	const d = await t.join(dee);
+	await asks(d, { t: "sit", seat: 2 });
+	check(at(d) === 2, "someone else can take the seat of a player who stood up");
+	const e = await t.join(eve);
+	e.ws.close();
+	const b3 = await (async () => { b2.ws.terminate(); await sleep(200); return t.join(bob); })();
+	check(b3.last("table").seen === 2, "rejoining does not forget which hand was seen");
+	check(b3.last("sync"), "a player who stood up goes on watching");
+
+	const engines = new Map<Line, Engine>();
+	const lines = [a, c, d];
+	const drive = async (until: () => boolean, ms = 40000) => {
+		for (const end = Date.now() + ms; Date.now() < end && !until(); await sleep(10))
+			for (const l of lines) {
+				const now = l.log.findLast(m => m.t === "steps" || m.t === "sync");
+				if (!now || (l as any).sent === now.seq || at(l) < 0) continue;
+				let g = engines.get(l);
+				if (!g) engines.set(l, (g = new Engine(module))), g.setup("hearts", 4, {});
+				check(g.load(Uint8Array.from(Buffer.from(now.state ?? now.steps.at(-1).s, "base64"))), "a seat state loads");
+				if (g.turn() !== at(l)) continue;
+				(l as any).sent = now.seq;
+				l.send({ t: "move", seq: now.seq, ...g.think(20) });
+			}
+		check(until(), "the hand goes on");
+	};
+	b3.clear();
+	await drive(() => a.last("table").stage === "between");
+	check(at(a) === 0, "a waiting player finishes the hand");
+	const seen = b3.log.filter(m => m.t === "steps").flatMap(m => m.steps);
+	check(seen.length > 20 && seen.every((s: any) => s.e.every((x: any) => x.t !== 0 || x.c.every((k: number) => k === -1))), "a watcher follows without seeing hands");
+	for (const l of lines) l.send({ t: "next" });
+	await a.wait(m => m.t === "table" && m.seat === 3, "the player moves with the next hand");
+	check(!Object.keys(a.last("table").moves).length && a.last("table").players[0] === null, "the old seat is free again");
+	await b3.wait(m => m.t === "table" && m.stage === "play" && m.seen === -1, "a new hand forgets what was seen");
+	await asks(b3, { t: "sit", seat: 0 });
+	check(at(b3) === 0, "a full table again");
+	const e2 = await t.join(eve);
+	check(at(e2) === -1 && e2.last("sync") && a.last("table").watching.length === 1, "a full table can be watched");
+	for (const s of [0, 1, 2, 3]) check((await asks(e2, { t: "sit", seat: s })) === "taken", "no seat for a watcher at a full table");
+	e2.send({ t: "chat", text: "hello table" });
+	await a.wait(m => m.t === "chat" && m.seat === -1 && m.text === "hello table", "a watcher can chat");
+	e2.send({ t: "react", r: 1 });
+	e2.send({ t: "move", seq: a.last("steps").seq, type: "play", cards: [1] });
+	await sleep(150);
+	check(!a.last("react") && !e2.closed, "a watcher cannot play");
+	a.send({ t: "remove", id: eve.id });
+	await sleep(150);
+	check(e2.closed === 4003 && !a.last("table").watching.length, "the host can remove a watcher");
+
+	const solo = await open("euchre");
+	const s = await solo.join(ann), w = await solo.join(bob);
+	s.send({ t: "start" });
+	await w.wait(m => m.t === "steps", "a guest without a seat watches the start");
+	await asks(s, { t: "stand" });
+	const paused = w.last("table");
+	await sleep(400);
+	check(w.last("table").players.every((p: any) => !p) && paused.stage === "play" && !w.closed, "an empty table waits");
+	await asks(w, { t: "sit", seat: 2 });
+	check(at(w) === 2 && w.last("sync"), "the game goes on when someone sits down");
+	await asks(s, { t: "sit", seat: 1 });
+	check(at(s) === -1 && s.last("table").moves[ann.id] === 1, "standing up is no way to see a second hand");
+	s.send({ t: "leave" });
+	await sleep(200);
+	check(w.last("table").host === bob.id && !Object.keys(w.last("table").moves).length, "leaving gives up the promise and the host role");
+
+	const dice = await open("ten_thousand");
+	const x = await dice.join(ann);
+	x.send({ t: "start" });
+	await x.wait(m => m.t === "steps", "dice start");
+	await asks(x, { t: "sit", seat: 2 });
+	check(at(x) === 2 && x.last("sync"), "dice have no secrets, so moving is instant");
+	for (const l of [a, b3, c, d, w, x]) l.ws.close();
+	console.log("seat checks done");
+}
+
 async function clock() {
 	const [ann, bob] = await Promise.all([account("Ann"), account("Bob")]);
 	const sit = async (limit: number | undefined, kind = "euchre") => {
@@ -450,6 +583,7 @@ try {
 	const people = await Promise.all(["Ann", "Bob", "Cy", "Dee"].map(account));
 	if (!only) await social();
 	if (!LIVE && (!only || only === "push")) await alerts();
+	if (!only || only === "seats") await seats();
 	if (!only || only === "clock") await clock();
 	await match("blackbird", 4, { target: 200 }, people.slice(0, 2));
 	await match("spades", 4, { target: 200 }, people);

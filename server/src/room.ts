@@ -20,10 +20,11 @@ const VOICE_BYTES = 1200;
 const NOBODY = -1;
 const HIDDEN = 600;
 const MUTED = 60;
+const WATCHERS = 12;
 const ACCOUNT = /^[0-9a-f]{32}$/;
 
 type Seat = { id: string; nick: string; away: boolean; missed: number };
-type Table = { code: string; kind: string; seats: number; options: Record<string, number>; limit: number; host: string; players: (Seat | null)[]; stage: "lobby" | "play" | "between" | "over"; ready: string[]; removed: string[]; seq: number; due: number; until?: number; gone?: number };
+type Table = { code: string; kind: string; seats: number; options: Record<string, number>; limit: number; host: string; players: (Seat | null)[]; stage: "lobby" | "play" | "between" | "over"; ready: string[]; removed: string[]; seq: number; due: number; until?: number; gone?: number; last?: Record<string, number>; moves?: Record<string, number>; seen?: Record<string, number> };
 type Tag = { id: string; nick: string; muted: string[]; voice: boolean };
 type Line = { id: string; nick: string; text: string; at: number };
 
@@ -52,18 +53,19 @@ export class Room extends DurableObject<Env> {
 		for (const k of OPTIONS) if (Number.isInteger(wanted?.[k])) options[k] = Math.max(-100000, Math.min(100000, wanted[k] as number));
 		if (kind === "spades") options.blind_nil = 0;
 		if (!new Engine(core).setup(kind, seats, options)) return false;
-		this.table = { code, kind, seats, options, limit: CLOCKS.includes(clock as number) ? (clock as number) : CLOCK, host: host.id, players: Array(seats).fill(null), stage: "lobby", ready: [], removed: [], seq: 0, due: 0 };
+		this.table = { code, kind, seats, options, limit: CLOCKS.includes(clock as number) ? (clock as number) : CLOCK, host: host.id, players: Array(seats).fill(null), stage: "lobby", ready: [], removed: [], seq: 0, due: 0, last: { [host.id]: 0 }, moves: {}, seen: {} };
 		this.ctx.storage.setAlarm(Date.now() + EMPTY);
 		return true;
 	}
 
 	holds(id: string): string | null {
 		const t = this.table;
-		return t && t.players.some(p => p?.id === id) ? t.kind : null;
+		return t && (t.players.some(p => p?.id === id) || this.here(id)) ? t.kind : null;
 	}
 
 	async fetch(request: Request): Promise<Response> {
 		const who: { card: Card; hidden: string[] } = JSON.parse(decodeURIComponent(request.headers.get("x-who")!));
+		const picks = new URL(request.url).searchParams.has("pick");
 		let t = this.table;
 		const pair = new WebSocketPair();
 		const refuse = (why: string) => {
@@ -82,12 +84,15 @@ export class Room extends DurableObject<Env> {
 			if (!t) return refuse("missing");
 			if (t.removed.includes(who.card.id)) return refuse("removed");
 			seat = sitting();
-			if (seat < 0) seat = this.free(t);
-			if (seat < 0) return refuse(t.stage === "lobby" ? "full" : "started");
+			if (seat < 0) seat = picks ? this.kept(t, who.card.id) : this.free(t);
+			if (seat < 0 && !picks) return refuse(t.stage === "lobby" ? "full" : "started");
+			if (seat < 0 && !this.here(who.card.id) && this.watchers(t).length >= WATCHERS) return refuse("full");
 		}
 		for (const old of this.sockets(who.card.id)) old.close(4001, "elsewhere");
-		if (!this.active(t)) t.until = undefined;
-		t.players[seat] = { id: who.card.id, nick: who.card.nick, away: false, missed: 0 };
+		if (seat >= 0) {
+			if (!this.active(t)) t.until = undefined;
+			t.players[seat] = { id: who.card.id, nick: who.card.nick, away: false, missed: 0 };
+		}
 		this.ctx.acceptWebSocket(pair[1], [who.card.id]);
 		const tag: Tag = { id: who.card.id, nick: who.card.nick, muted: [], voice: false };
 		pair[1].serializeAttachment(tag);
@@ -113,7 +118,78 @@ export class Room extends DurableObject<Env> {
 
 	private crown(t: Table) {
 		if ((t.stage !== "lobby" && t.stage !== "over") || this.here(t.host)) return;
-		t.host = t.players.find(p => p && this.here(p.id))?.id ?? t.host;
+		t.host = this.heir(t) ?? t.host;
+	}
+
+	private heir(t: Table): string | undefined {
+		return (t.players.find(p => p && this.here(p.id)) ?? this.watchers(t)[0])?.id;
+	}
+
+	private watchers(t: Table): { id: string; nick: string }[] {
+		const out = new Map<string, string>();
+		for (const ws of this.sockets()) {
+			const { id, nick } = this.tag(ws);
+			if (!t.players.some(p => p?.id === id)) out.set(id, nick);
+		}
+		return [...out].map(([id, nick]) => ({ id, nick }));
+	}
+
+	private kept(t: Table, id: string): number {
+		const seat = t.stage === "lobby" ? t.last?.[id] ?? -1 : -1;
+		return seat >= 0 && !t.players[seat] ? seat : -1;
+	}
+
+	private locked(t: Table, id: string, seat: number): boolean {
+		if (t.stage !== "play" || t.kind === "ten_thousand") return false;
+		const from = t.players.findIndex(p => p?.id === id);
+		const known = from >= 0 ? from : t.seen?.[id] ?? seat;
+		return known !== seat;
+	}
+
+	private vacate(t: Table, seat: number) {
+		const id = t.players[seat]!.id;
+		if (t.stage === "play") (t.seen ??= {})[id] ??= seat;
+		t.players[seat] = null;
+		t.ready = t.ready.filter(x => x !== id);
+	}
+
+	private place(t: Table, who: { id: string; nick: string }, seat: number) {
+		const from = t.players.findIndex(p => p?.id === who.id);
+		const ready = t.ready.includes(who.id);
+		const away = t.players[from]?.away ?? false;
+		if (from >= 0) this.vacate(t, from);
+		if (ready) t.ready.push(who.id);
+		if (!this.active(t)) t.until = undefined;
+		t.players[seat] = { id: who.id, nick: who.nick, away, missed: 0 };
+		delete t.moves?.[who.id];
+		delete t.last?.[who.id];
+	}
+
+	private shift(t: Table) {
+		const waiting = Object.entries(t.moves ?? {});
+		t.moves = {};
+		let moved = false;
+		for (const [id, seat] of waiting) {
+			const nick = t.players.find(p => p?.id === id)?.nick ?? this.watchers(t).find(w => w.id === id)?.nick;
+			if (nick === undefined || t.players[seat]) continue;
+			this.place(t, { id, nick }, seat);
+			moved = true;
+		}
+		t.seen = {};
+		if (!moved) return;
+		this.table = t;
+		this.announce();
+	}
+
+	private seated(t: Table, ids: string[]) {
+		this.crown(t);
+		this.settle(t);
+		this.announce();
+		if (t.stage !== "lobby") for (const id of ids) for (const ws of this.sockets(id)) this.sync(ws, t, t.players.findIndex(p => p?.id === id));
+		if (t.stage === "between" && this.everyoneReady(t)) return this.next(t);
+		if (!this.stalled(t)) return;
+		this.resume(t);
+		this.announce();
 	}
 
 	private sync(ws: WebSocket, t: Table, seat: number) {
@@ -161,8 +237,10 @@ export class Room extends DurableObject<Env> {
 	private announce() {
 		const t = this.table!;
 		const players = t.players.map(p => p && { id: p.id, nick: p.nick, away: p.away, here: this.here(p.id), voice: this.sockets(p.id).some(w => this.tag(w).voice) });
-		const lobby = { t: "table", code: t.code, kind: t.kind, seats: t.seats, options: t.options, limit: t.limit, host: t.host, stage: t.stage, ready: t.ready, players, due: t.due ? Math.max(0, t.due - Date.now()) : 0 };
-		for (const ws of this.sockets()) this.send(ws, { ...lobby, seat: t.players.findIndex(p => p?.id === this.tag(ws).id) });
+		const watching = this.watchers(t);
+		const moves = t.moves ?? {};
+		const lobby = { t: "table", code: t.code, kind: t.kind, seats: t.seats, options: t.options, limit: t.limit, host: t.host, stage: t.stage, ready: t.ready, players, watching, moves, due: t.due ? Math.max(0, t.due - Date.now()) : 0 };
+		for (const ws of this.sockets()) this.send(ws, { ...lobby, seat: t.players.findIndex(p => p?.id === this.tag(ws).id), seen: t.seen?.[this.tag(ws).id] ?? NOBODY });
 	}
 
 	private live(t: Table): Engine {
@@ -182,10 +260,13 @@ export class Room extends DurableObject<Env> {
 	private advance(t: Table, first: (e: Engine) => boolean): boolean {
 		const e = this.live(t);
 		const out: { e: unknown[]; s: string }[][] = t.players.map(() => []);
+		const open: { e: unknown[]; s: string }[] = [];
+		const watched = this.watchers(t).length > 0;
 		const record = () => {
 			t.players.forEach((p, seat) => {
 				if (p) out[seat].push({ e: e.seatEvents(seat), s: base64(e.seatState(seat)) });
 			});
+			if (watched) open.push({ e: e.seatEvents(NOBODY), s: base64(e.seatState(NOBODY)) });
 			e.clearEvents();
 			++t.seq;
 		};
@@ -209,7 +290,7 @@ export class Room extends DurableObject<Env> {
 		this.schedule(t, (dealt ? DEALING : 0) + (t.seq - before - 1) * STEP);
 		for (const ws of this.sockets()) {
 			const seat = t.players.findIndex(p => p?.id === this.tag(ws).id);
-			if (seat >= 0) this.send(ws, { t: "steps", seq: t.seq, steps: out[seat], due: t.due ? t.due - Date.now() : 0 });
+			this.send(ws, { t: "steps", seq: t.seq, steps: seat >= 0 ? out[seat] : open, due: t.due ? t.due - Date.now() : 0 });
 		}
 		if (over) this.announce();
 		return true;
@@ -280,6 +361,7 @@ export class Room extends DurableObject<Env> {
 	}
 
 	private next(t: Table) {
+		this.shift(t);
 		this.advance(t, e => {
 			e.nextHand();
 			return true;
@@ -292,11 +374,10 @@ export class Room extends DurableObject<Env> {
 		const tag = this.tag(ws);
 		if (!t || !tag) return;
 		const seat = t.players.findIndex(p => p?.id === tag.id);
-		if (seat < 0) return;
 		let rate = this.rates.get(tag.id);
 		if (!rate) this.rates.set(tag.id, (rate = { move: new Bucket(30, 5), chat: new Bucket(6, 0.7), voice: new Bucket(40, 20) }));
 		if (raw instanceof ArrayBuffer) {
-			if (tag.voice && raw.byteLength > 0 && raw.byteLength <= VOICE_BYTES && rate.voice.take()) this.relay(seat, tag, new Uint8Array(raw));
+			if (seat >= 0 && tag.voice && raw.byteLength > 0 && raw.byteLength <= VOICE_BYTES && rate.voice.take()) this.relay(seat, tag, new Uint8Array(raw));
 			return;
 		}
 		if (raw.length > 2048) return;
@@ -307,6 +388,7 @@ export class Room extends DurableObject<Env> {
 			if (!rate.chat.take()) return this.send(ws, { t: "error", why: "slow", on: String(m.t).slice(0, 12), seq: Number(m.seq ?? -1) });
 		} else if (!rate.move.take()) return this.send(ws, { t: "error", why: "slow", on: String(m.t).slice(0, 12), seq: Number(m.seq ?? -1) });
 		const me = t.players[seat]!;
+		if (seat < 0 && ["move", "back", "next", "react", "voice"].includes(m.t)) return;
 		switch (m.t) {
 			case "move": {
 				if (t.stage !== "play") return;
@@ -333,16 +415,34 @@ export class Room extends DurableObject<Env> {
 				if (t.stage === "play") this.sync(ws, t, seat);
 				return;
 			case "sit": {
-				if (t.stage !== "lobby" || !Number.isInteger(m.seat) || m.seat < 0 || m.seat >= t.seats) return;
-				const swap = t.players[m.seat];
-				if (swap && t.host !== tag.id) return;
-				t.players[m.seat] = me;
-				t.players[seat] = swap;
+				if (!Number.isInteger(m.seat) || m.seat < 0 || m.seat >= t.seats || m.seat === seat) return;
+				const promised = Object.entries(t.moves ?? {}).some(([id, to]) => to === m.seat && id !== tag.id);
+				if (t.players[m.seat] || promised) return this.send(ws, { t: "denied", why: "taken" });
+				if (this.locked(t, tag.id, m.seat)) {
+					(t.moves ??= {})[tag.id] = m.seat;
+					this.table = t;
+					return this.announce();
+				}
+				this.place(t, tag, m.seat);
+				return this.seated(t, [tag.id]);
+			}
+			case "stay":
+				if (t.moves?.[tag.id] === undefined) return;
+				delete t.moves[tag.id];
 				this.table = t;
 				return this.announce();
+			case "stand": {
+				if (seat < 0) return;
+				if (this.watchers(t).length >= WATCHERS) return this.send(ws, { t: "denied", why: "full" });
+				this.vacate(t, seat);
+				delete t.moves?.[tag.id];
+				ws.serializeAttachment({ ...tag, voice: false });
+				return this.seated(t, [tag.id]);
 			}
 			case "start": {
 				if (t.host !== tag.id || (t.stage !== "lobby" && t.stage !== "over")) return;
+				if (!t.players.some(p => p && this.here(p.id))) return this.send(ws, { t: "denied", why: "nobody" });
+				this.shift(t);
 				const e = (this.engine = new Engine(core));
 				e.setup(t.kind, t.seats, t.options);
 				t.stage = "play";
@@ -385,15 +485,14 @@ export class Room extends DurableObject<Env> {
 				return;
 			}
 			case "remove": {
-				const at = t.players.findIndex(p => p?.id === m.id);
-				if (t.host !== tag.id || at < 0 || m.id === tag.id) return;
+				if (t.host !== tag.id || m.id === tag.id || !(t.players.some(p => p?.id === m.id) || this.watchers(t).some(w => w.id === m.id))) return;
 				t.removed.push(m.id);
-				return this.leave(t, at, 4003, "removed");
+				return this.leave(t, m.id, 4003, "removed");
 			}
 			case "leave":
-				return this.leave(t, seat, 1000, "left");
+				return this.leave(t, tag.id, 1000, "left");
 			case "report": {
-				const about = t.players.find(p => p?.id === m.id) ?? (this.kv.get<Line[]>("chat") ?? []).find(l => l.id === m.id);
+				const about = t.players.find(p => p?.id === m.id) ?? this.watchers(t).find(w => w.id === m.id) ?? (this.kv.get<Line[]>("chat") ?? []).find(l => l.id === m.id);
 				if (!about) return;
 				const once = `${tag.id} ${about.id}`;
 				if (this.reported.has(once)) return this.send(ws, { t: "reported" });
@@ -423,17 +522,16 @@ export class Room extends DurableObject<Env> {
 		}
 	}
 
-	private leave(t: Table, seat: number, code: number, why: string) {
-		const id = t.players[seat]!.id;
-		t.players[seat] = null;
+	private leave(t: Table, id: string, code: number, why: string) {
+		const seat = t.players.findIndex(p => p?.id === id);
+		if (seat >= 0) this.vacate(t, seat);
+		delete t.moves?.[id];
+		delete t.last?.[id];
 		this.forget(id);
-		if (t.host === id) {
-			const heir = t.players.find(p => p && this.here(p.id)) ?? t.players.find(p => p);
-			if (heir) t.host = heir.id;
-		}
 		for (const ws of this.sockets(id)) ws.close(code, why);
+		if (t.host === id) t.host = this.heir(t) ?? t.players.find(p => p)?.id ?? t.host;
 		this.crown(t);
-		if (!t.players.some(p => p)) return void this.wipe();
+		if (!t.players.some(p => p) && this.sockets().length === 0) return void this.wipe();
 		if (t.stage === "between" && this.everyoneReady(t)) return this.next(t);
 		this.resume(t);
 		this.announce();
@@ -445,8 +543,11 @@ export class Room extends DurableObject<Env> {
 		const tag = this.tag(ws);
 		if (!t || !tag || this.here(tag.id)) return;
 		const seat = t.players.findIndex(p => p?.id === tag.id);
-		if (seat < 0) return;
-		if (t.stage === "lobby") {
+		if (seat < 0) {
+			delete t.moves?.[tag.id];
+			this.forget(tag.id);
+		} else if (t.stage === "lobby") {
+			(t.last ??= {})[tag.id] = seat;
 			t.players[seat] = null;
 			this.forget(tag.id);
 		}
