@@ -24,11 +24,11 @@ func _ready() -> void:
 	_grid.add_theme_constant_override("v_separation", 24)
 	body.add_child(_grid)
 	var id: String = _who.id
-	var here: bool = Online.table.get("players", []).any(func(p): return p != null and p.id == id)
+	var here: bool = (Online.table.get("players", []) + Online.table.get("watching", [])).any(func(p): return p != null and p.id == id)
 	if Online.is_blocked(id):
 		_add(tr("Unblock"), func(): Online.block(id, false), true)
 	elif Online.is_friend(id):
-		if Online.at_table() and not here and Online.table.stage == "lobby":
+		if Online.at_table() and not here:
 			_add(tr("Invite"), func(): Online.invite(id), true)
 	else:
 		_add(tr("Add friend"), func():

@@ -12,6 +12,7 @@ var _gpu := 0.0
 var _backed := -1000
 var lobby: LobbySheet
 var _opening := false
+var _talk := {}
 
 
 func _ready() -> void:
@@ -48,11 +49,13 @@ func _ready() -> void:
 	Desk.framed.connect(_scale_ui)
 	_resize()
 	Online.seated.connect(_on_seated)
+	Online.moved.connect(_on_moved)
+	Online.denied.connect(func(why): Kit.toast(Online.explain(why)))
 	Online.fed.connect(_on_fed)
 	Online.refused.connect(_on_refused)
 	Online.invited.connect(_on_invited)
 	Online.called.connect(_on_called)
-	if args.has("out") or args.has("tour") or args.has("soak") or args.has("online") or args.has("voice") or args.has("idle") or args.has("deal"):
+	if args.has("out") or args.has("tour") or args.has("soak") or args.has("online") or args.has("seats") or args.has("voice") or args.has("idle") or args.has("deal"):
 		Config.persist = false
 		var d: Node = load("res://dev/director.gd").new()
 		d.set("main", self)
@@ -121,6 +124,10 @@ func start(kind: String, players: int, options: Dictionary, saved = null, auto :
 	hud = Hud.new(began, world)
 	root.add_child(hud)
 	hud.leave.connect(leave)
+	if hud.voice and _talk.get("on", false):
+		hud.voice.mic_muted = _talk.muted
+		hud.voice.set_on(true)
+	_talk = {}
 	hud.rematch.connect(func():
 		var l := _last
 		_drop_table()
@@ -171,6 +178,15 @@ func _on_seated() -> void:
 		show_home()
 	lobby = LobbySheet.new()
 	root.add_child(lobby)
+
+
+func _on_moved() -> void:
+	if not _online_game():
+		return
+	if hud and hud.voice:
+		_talk = {"on": hud.voice.on, "muted": hud.voice.mic_muted}
+	_clear_sheets()
+	_drop_table()
 
 
 func _on_fed() -> void:

@@ -26,6 +26,7 @@ var paused := false:
 		paused = value and net == null
 var net: Node
 var witnessed := true
+var watching := false
 var autoplay := false
 var speed := 1.0
 var level := 2
@@ -80,7 +81,8 @@ func begin(w: World, game: String, players: int, opts: Dictionary, saved = null,
 	speed = [0.65, 1.0, 1.7][int(Config.get_value("play", "speed"))]
 	world.deck_material = world.bird_material if kind == "blackbird" else world.card_material
 	_rng.randomize()
-	people = [{"name": tr("You"), "bold": 0.0}]
+	watching = net != null and net.watching()
+	people = [{"name": net.seat_name(ME) if watching else tr("You"), "bold": 0.0}]
 	if net:
 		for s in range(1, seats):
 			people.append({"name": net.seat_name(s)})
@@ -134,8 +136,12 @@ func store() -> void:
 		Config.save_match({"engine": engine.save_state(), "people": people, "looked": not peeking})
 
 
+func mine(seat: int) -> bool:
+	return seat == ME and not watching
+
+
 func meet() -> void:
-	for s in range(1, seats):
+	for s in range(0 if watching else 1, seats):
 		people[s].name = net.seat_name(s)
 
 
@@ -243,7 +249,7 @@ func _settle() -> bool:
 		store()
 		hand_finished.emit()
 		return true
-	if engine.turn() != ME or autoplay:
+	if not mine(engine.turn()) or autoplay:
 		return false
 	human = true
 	_clock = float(Config.get_value("play", "clock"))
@@ -293,19 +299,19 @@ func _follow() -> void:
 		var item: Dictionary = net.feed.pop_front()
 		_rush = false
 		witnessed = item.has("events")
-		if witnessed and int(view.get("turn", -1)) > ME:
+		if witnessed and int(view.get("turn", -1)) >= 0 and not mine(int(view.turn)):
 			await _wait(0.3)
 			if not _alive:
 				return
 		_kept = {}
-		if not engine.load_seat(Marshalls.base64_to_raw(item.state), net.table.seat):
+		if not engine.load_seat(Marshalls.base64_to_raw(item.state), net.home()):
 			push_error("table state refused")
 			continue
 		if witnessed:
 			await _show(engine.read_events(item.events))
 			continue
 		_outbox.clear()
-		for s in range(1, _hands.size()):
+		for s in range(0 if watching else 1, _hands.size()):
 			_hands[s] = _hands[s].filter(func(id): return id >= BLANK)
 		_adopt()
 		place(0.25)
@@ -443,7 +449,7 @@ func _pack_spot(seat: int, index: int) -> Transform3D:
 	var at := seat_anchor(seat) - Vector3(out.x, 0, out.y) * 0.12
 	var lean := sin(index * 2.4 + seat) * 0.05
 	at += Vector3(sin(index * 1.7) * 0.012, 0.01 + index * 0.0055, cos(index * 2.9) * 0.012)
-	return Transform3D(_face_down(Basis(Vector3.UP, seat_turn(seat) + lean)).scaled(Vector3.ONE * (0.95 if seat == ME else 0.74)), at)
+	return Transform3D(_face_down(Basis(Vector3.UP, seat_turn(seat) + lean)).scaled(Vector3.ONE * (0.95 if mine(seat) else 0.74)), at)
 
 
 func _pile_center() -> Vector3:
@@ -452,7 +458,7 @@ func _pile_center() -> Vector3:
 
 func hand_rect() -> Rect2:
 	var count := hand(ME).size()
-	if count == 0:
+	if count == 0 or watching:
 		return Rect2()
 	var m := hand_metrics(count)
 	var wide: float = m.width * 1.04 + m.step * (mini(m.per_row, count) - 1)
@@ -472,7 +478,11 @@ func _pile_scale() -> float:
 
 
 func seat_side(seat: int) -> Vector2:
-	match seats:
+	return side_of(seat, seats)
+
+
+static func side_of(seat: int, count: int) -> Vector2:
+	match count:
 		2:
 			return [Vector2(0, 1), Vector2(0, -1)][seat]
 		3:
@@ -609,7 +619,7 @@ func _discard_spot(index: int, count: int) -> Transform3D:
 
 
 func order_hand(ids: Array) -> Array:
-	return Games.arrange(kind, ids, view.get("trump", -1), Config.hand_order(kind))
+	return ids if watching else Games.arrange(kind, ids, view.get("trump", -1), Config.hand_order(kind))
 
 
 func resort() -> void:
@@ -632,7 +642,7 @@ func place(time := 0.34, only: Array = [], lift := 0.0, stagger := 0.0) -> void:
 				continue
 			var c := _node(id)
 			c.visible = true
-			if seat == ME:
+			if mine(seat):
 				var metric := hand_metrics(ids.size())
 				var last: bool = i == ids.size() - 1 or i % int(metric.per_row) == int(metric.per_row) - 1
 				c.set_cover(9.0 if last or ids[i] in selected and ids[i + 1] not in selected or _dragging and ids[i + 1] == _pressed_card else (metric.step / metric.width - 0.5) * Card3D.SIZE.x)
@@ -732,7 +742,7 @@ func _blanks(count: int, besides: Array = []) -> Array:
 
 func _veil() -> void:
 	var used := []
-	for s in range(1, view.hands.size()):
+	for s in range(0 if watching else 1, view.hands.size()):
 		var known := hand(s).slice(0, view.hands[s].size())
 		known.append_array(_blanks(view.hands[s].size() - known.size(), used))
 		used.append_array(known)
@@ -775,11 +785,11 @@ func _faces(e: Dictionary) -> Array:
 		return ids
 	var p: int = e.player
 	if e.type == "take_nest" and kind == "blackbird":
-		if p != ME:
+		if not mine(p):
 			return _nest.duplicate()
 		for i in mini(ids.size(), _nest.size()):
 			_uncover(_nest[i], ids[i])
-	if p == ME:
+	if mine(p):
 		return ids
 	match e.type:
 		"deal", "draw_stock":
@@ -1078,7 +1088,7 @@ func _reveal(id: int) -> void:
 
 
 func _give_up(seat: int, id: int) -> void:
-	if seat == ME:
+	if mine(seat):
 		_reveal(id)
 	_hands[seat].erase(id)
 
@@ -1220,11 +1230,11 @@ func _event(e: Dictionary) -> void:
 			c.set_held(false)
 			c.set_dim(0.0)
 			c.set_glow(Color.TRANSPARENT)
-			c.glide(_trick_spot(p, _trick.size() - 1, id), 0.36 / speed, 0.0, 0.42, 0.5 if p != ME else 0.0)
+			c.glide(_trick_spot(p, _trick.size() - 1, id), 0.36 / speed, 0.0, 0.42, 0.0 if mine(p) else 0.5)
 			Sound.play("slide", 0.8 * _travel(c), c.position)
 			await _wait(0.2)
 			Sound.play("place", 1.0 if p == ME else 0.85, c.home.origin)
-			if p == ME:
+			if mine(p):
 				Sound.buzz(14)
 			if not _hands[p].is_empty():
 				place(0.28, _hands[p])
@@ -1302,7 +1312,7 @@ func _event(e: Dictionary) -> void:
 		"note":
 			match e.text:
 				"moon":
-					note.emit(tr("%s shot the moon") % people[p].name if p != ME else tr("You shot the moon"))
+					note.emit(tr("You shot the moon") if mine(p) else tr("%s shot the moon") % people[p].name)
 				"turned_down":
 					if _up >= 0:
 						var c := _node(_up)
@@ -1398,7 +1408,7 @@ func clear_selection() -> void:
 
 
 func card_at(point: Vector2) -> int:
-	if _hands.is_empty() or _dealing:
+	if _hands.is_empty() or _dealing or watching:
 		return -1
 	var ids: Array = _hands[ME]
 	for i in range(ids.size() - 1, -1, -1):

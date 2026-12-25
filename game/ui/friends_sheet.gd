@@ -192,11 +192,14 @@ func _update() -> void:
 	if not Online.friends.is_empty():
 		_heading(tr("Friends"))
 	var seated: Array = Online.table.get("players", []).filter(func(p): return p != null).map(func(p): return p.id)
+	var watching: Array = Online.table.get("watching", []).map(func(p): return p.id)
 	for f in Online.friends:
 		var r := _row(f, tr("Online") if f.online else tr("Offline"), f.online)
-		if Online.at_table() and Online.table.get("stage", "") == "lobby":
+		if Online.at_table():
 			if f.id in seated:
 				_button(r, tr("Seated"), Callable(), false, true)
+			elif f.id in watching:
+				_button(r, tr("Here"), Callable(), false, true)
 			else:
 				var sent: bool = _told.get(f.id, "away") != "away"
 				_button(r, tr("Invited") if sent else tr("Invite"), Online.invite.bind(f.id), not sent, sent)

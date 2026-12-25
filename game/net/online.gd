@@ -2,6 +2,8 @@ extends Node
 
 signal changed
 signal seated
+signal moved
+signal denied(why: String)
 signal fed
 signal chatted(line: Dictionary)
 signal reacted(seat: int, which: int)
@@ -54,6 +56,7 @@ var _greeted := false
 var _befriending := false
 var _insisting := false
 var _call := ""
+var _vantage := 0
 
 
 func _ready() -> void:
@@ -207,7 +210,7 @@ func create(kind: String, seats: int, options: Dictionary, limit := 60) -> Strin
 func join(wanted: String) -> void:
 	leave()
 	code = wanted.to_upper()
-	_room = _open("/v1/rooms/" + code)
+	_room = _open("/v1/rooms/%s?pick=1" % code)
 	_room.opened.connect(func():
 		if voice_on:
 			tell({"t": "voice", "on": true})
@@ -238,6 +241,7 @@ func _drop_room() -> void:
 	_room = null
 	code = ""
 	table = {}
+	_vantage = 0
 	feed = []
 	seq = -1
 	deadline = 0
@@ -260,12 +264,32 @@ func leave_last() -> void:
 	_save()
 
 
+func home() -> int:
+	return _vantage
+
+
+func watching() -> bool:
+	return not table.is_empty() and table.seat < 0
+
+
+func waits_for(seat: int) -> bool:
+	var known: int = table.seat if table.seat >= 0 else table.seen
+	return table.stage == "play" and table.kind != "ten_thousand" and known >= 0 and known != seat
+
+
+func promised(seat: int) -> String:
+	for id in table.moves:
+		if table.moves[id] == seat:
+			return id
+	return ""
+
+
 func near(seat: int) -> int:
-	return posmod(seat - int(table.seat), int(table.seats)) if seat >= 0 else -1
+	return posmod(seat - _vantage, int(table.seats)) if seat >= 0 else -1
 
 
 func far(seat: int) -> int:
-	return (seat + int(table.seat)) % int(table.seats)
+	return (seat + _vantage) % int(table.seats)
 
 
 func player(seat: int):
@@ -273,14 +297,16 @@ func player(seat: int):
 
 
 func seat_name(seat: int) -> String:
-	var p = player(seat)
-	if p:
-		return p.nick
-	return Games.PEOPLE[(code.hash() + far(seat)) % Games.PEOPLE.size()][0]
+	return sitter(far(seat))
+
+
+func sitter(seat: int) -> String:
+	var p = table.players[seat]
+	return p.nick if p else Games.PEOPLE[(code.hash() + seat) % Games.PEOPLE.size()][0]
 
 
 func host_name() -> String:
-	return _nick(table.get("host", ""))
+	return nick_of(table.get("host", ""))
 
 
 func hosting() -> bool:
@@ -497,6 +523,10 @@ func explain(why: String, on := "") -> String:
 			return tr("That game has already started")
 		"elsewhere":
 			return tr("You joined from another device")
+		"taken":
+			return tr("Someone has that seat")
+		"nobody":
+			return tr("Someone needs to sit down first")
 		"unknown":
 			return tr("Nobody has that code")
 		"self":
@@ -601,14 +631,20 @@ func _on_me_shut(shut_code: int, was_live: bool) -> void:
 func _on_table(m: Dictionary) -> void:
 	match m.t:
 		"table":
-			for k in ["seat", "seats"]:
+			for k in ["seat", "seats", "seen"]:
 				m[k] = int(m[k])
-			if m.seat < 0:
-				_refuse("full")
-				return
+			for id in m.moves:
+				m.moves[id] = int(m.moves[id])
 			for k in m.options:
 				m.options[k] = int(m.options[k])
+			var turned: bool = not table.is_empty() and table.seat != m.seat
 			table = m
+			if m.seat >= 0:
+				_vantage = m.seat
+			if turned:
+				feed = []
+				if m.stage != "lobby":
+					moved.emit()
 			deadline = Time.get_ticks_msec() + int(m.due) if int(m.due) > 0 else 0
 			var now := Time.get_ticks_msec()
 			if not me.has("room") or me.room.code != code or now - _saved > 120_000:
@@ -628,7 +664,7 @@ func _on_table(m: Dictionary) -> void:
 			seq = int(m.seq)
 			fed.emit()
 		"chat":
-			var line := {"id": m.id, "nick": _nick(m.id), "seat": near(int(m.seat)), "text": m.text, "mine": m.id == me.id}
+			var line := {"id": m.id, "nick": nick_of(m.id), "seat": near(int(m.seat)), "text": m.text, "mine": m.id == me.id}
 			chat.append(line)
 			chat = chat.slice(-100)
 			if not line.mine:
@@ -638,6 +674,8 @@ func _on_table(m: Dictionary) -> void:
 			reacted.emit(near(int(m.seat)), int(m.r))
 		"reported":
 			reported.emit()
+		"denied":
+			denied.emit(m.why)
 		"error":
 			if m.why != "slow":
 				_refuse(m.why)
@@ -650,8 +688,8 @@ func _on_table(m: Dictionary) -> void:
 						_room.send(again))
 
 
-func _nick(id: String) -> String:
-	for p in table.get("players", []):
+func nick_of(id: String) -> String:
+	for p in table.get("players", []) + table.get("watching", []):
 		if p and p.id == id:
 			return p.nick
 	return ""

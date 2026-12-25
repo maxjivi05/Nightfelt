@@ -4,6 +4,9 @@ var net: Node
 var engine: CardEngine
 var public := {}
 var playing := true
+var sits := true
+var eager := true
+var pace := 0.0
 var refused := 0
 var _busy := false
 
@@ -46,7 +49,9 @@ func _init(account: String, base: String) -> void:
 
 
 func _on_seated() -> void:
-	if playing and net.table.stage == "between" and net.me.id not in net.table.ready:
+	if sits and net.watching() and net.table.stage == "lobby" and null in net.table.players:
+		net.tell({"t": "sit", "seat": net.table.players.find(null)})
+	if playing and eager and net.table.stage == "between" and net.me.id not in net.table.ready:
 		net.tell({"t": "next"})
 
 
@@ -55,19 +60,23 @@ func _on_fed() -> void:
 		engine = CardEngine.new()
 		engine.setup(net.table.kind, net.table.seats, net.table.options)
 	for item in net.feed:
-		if not engine.load_seat(Marshalls.base64_to_raw(item.state), net.table.seat):
+		if not engine.load_seat(Marshalls.base64_to_raw(item.state), net.home()):
 			push_error("guest state refused")
-		public[item.seq] = shared(engine.view(), net.table.seat, net.table.seats)
+		public[item.seq] = shared(engine.view(), net.home(), net.table.seats)
 	net.feed.clear()
 	if _busy or not playing:
 		return
 	_busy = true
-	while engine and engine.turn() == 0 and not engine.hand_over():
+	while engine and engine.turn() == 0 and not net.watching() and not engine.hand_over():
 		var at: int = net.seq
 		engine.think(0)
-		while engine.thinking():
+		while engine and engine.thinking():
 			await get_tree().process_frame
+		if engine == null:
+			break
 		var move := engine.thought()
+		if pace > 0.0:
+			await get_tree().create_timer(pace).timeout
 		if at != net.seq:
 			continue
 		net.move(move)
